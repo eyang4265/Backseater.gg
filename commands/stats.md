@@ -1,5 +1,7 @@
 # `/stats`
 
+Currently disabled: this command is not registered. Implementation and usage are retained for re-enabling.
+
 Shows individual Worlds game stats: player K/D/A, champions, each player's share
 of their team's champion damage, game winner.
 

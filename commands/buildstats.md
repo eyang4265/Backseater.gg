@@ -1,9 +1,9 @@
-# `/champstats`
+# `/buildstats`
 
 Show your cached record for a champion, including rune, final-item, and boot
 breakdowns.
 
-You can start one report per 60 seconds across `/championpool` and `/champstats`.
+You can start one report per 60 seconds across `/championrecord` and `/buildstats`.
 Wait for your current scan to finish before starting another. Repeated calls
 receive a private reply and do not start extra scans.
 
@@ -16,7 +16,7 @@ The command posts a scan status message, then replaces it with the complete
 report after checking available Riot history and required timelines. The
 status message contains no partial cache-only results.
 
-Usage: `/champstats champion:<name> [queue:<scope>] [role:<role>] [patch:<version>] [since_patch:<true|false>] [server:<platform>] [username:<League or Discord username>] [filter:<true|false>] [position:<1-10>]`
+Usage: `/buildstats champion:<name> [queue:<scope>] [role:<role>] [patch:<version>] [since_patch:<true|false>] [server:<platform>] [username:<League or Discord username>] [filter:<true|false>] [position:<1-10>]`
 
 The Discord `filter` option defaults to true and hides choices played in fewer
 than 1% of the eligible games or in 2 or fewer games. Set it to false to show
@@ -27,3 +27,6 @@ Anyone who can see the result can use its breakdown selector and pagination.
 The controls remain usable after a bot restart.
 
 Results use concise embeds; usage and counting details remain in this help.
+
+The configured bot owner bypasses the shared 60-second scan cooldown.
+The one-running-scan-per-user guard still applies to the owner.

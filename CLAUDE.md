@@ -44,7 +44,8 @@ If a change cannot be expressed that way, say so and stop rather than forking.
 
 Deploy and restart production after code or runtime changes. Documentation-only edits (such as Markdown files) require no deployment or restart unless explicitly requested. For restarts, first stop every production bot process, then use system Python 3.9.25: `/usr/bin/python3 main.py`, never `.venv`.
 
-Push only when requested, always from the Oracle VM; never from the laptop.
+Push only on an explicit request for that push; prior permission never covers
+follow-up fixes. Push from the Oracle VM, never the laptop.
 
 When you add or change a public slash command, update the `/commands` command directory with its current description and usage instructions. Keep owner-only commands out of that directory.
 Keep each public slash command in its own command module named after the command (for example, `/champ` belongs in `commands/champ.py`). Move reusable logic shared by multiple commands into a separate shared module.
@@ -65,6 +66,8 @@ instructions synchronized, and update all affected docstrings before finishing
 the task.
 
 ## Development instructions
+
+Commands with a `queue` option default to shared `QUEUE_SCOPES`: All Games, Ranked, Ranked Solo/Duo, Ranked Flex; default selection is All Games. Use other choices only when explicitly requested.
 
 Read the [feature reference](docs/implemented-features.md) first; update it
 and root summaries for behavior changes. Keep debugging in Git on the VM.
@@ -107,8 +110,7 @@ transport, retries, and rate limits in `RiotClient`.
 
 ## Verification
 
-Run checks on the VM from `/opt/discord-bot` with system Python.
-Registration/docs checks are network-free; rendering uses offline fallbacks.
+Run checks on the VM with system Python; registration/docs are offline.
 
 ```sh
 # Documentation checks
@@ -123,9 +125,6 @@ Registration/docs checks are network-free; rendering uses offline fallbacks.
 # Full offline suite
 /usr/bin/python3 -m unittest discover -s tests -t .
 ```
-
-For public command changes, verify fresh startup logs contain
-`Synchronized application commands` after the required production restart.
 
 ## Deployment
 
@@ -142,30 +141,31 @@ runtime data, caches, and migration backups out of Git.
 - [League announcements and controls](docs/implemented-features.md#league-announcements-and-persistent-controls):
   shared `/match` and `/livegame` pipelines, all completed queues, rank LP tracking,
   RTL, 🔥/🥶 streaks except Mayhem/Clash, 🎉/📉 rank changes, 🖐️ pentakills, ⭐/👥 over prior-game 👤/😈/🔄 cues,
-  Em ranks,
-  permanent global match deduplication, purple Mayhem/Clash embeds and ~Nmin 403 notices minus two minutes, timer-free live views, all-queue teammate summaries,
-  third-live-game partymate detection, Mayhem three-lobby evidence, bold 👥 names, 😢 solo, 🫂 for two stars, 🤡 for five-stacks/Flex four-known teams, Arena team-colored charts, persistent
-  Display/Chart controls retaining summaries, seven-slot ADC inventories, boot and Stormrazor item recovery,
-  and delayed live-post cleanup.
-- `/worlds` live dates, `/stats` newest-first archive, `/bracket` link-free Swiss/KO; feeds, team names/emojis, manual stats tabs, game/final scores, official feeds, no result links, live/score cleanup, /setchannel and /unsetchannel routing, 4 a.m. pings, Swiss W-L Bracket/KO; 1min near/live, 15min idle polls; no game-start alerts.
+  blue–red scores, Em ranks,
+  match deduplication, purple Mayhem/Clash embeds and ~Nmin notices (Clash 403/404) minus two minutes, timer-free live views, all-queue teammate summaries,
+  third-live-game partymate detection, Mayhem three-lobby evidence, bold 👥 names, 😢 solo, 🫂 for two stars, 🤡 stacks/Flex four-known except Ranked 5s/Clash, Arena team-colored charts, persistent
+  Display/Chart controls, seven-slot ADC inventories, boot and Stormrazor item recovery,
+  live cleanup; relative end times; ARAM/Mayhem expire in 1h; Clash Flex/Solo controls.
+- [Worlds](docs/implemented-features.md#worlds-esports-announcements): `/worlds`,
+  `/stats`, `/bracket`, and `/setworldschannel` disabled; code retained. Automatic
+  Worlds schedules, results, and start pings disabled; saved data/routes retained.
 - [Teamfight Tactics](docs/implemented-features.md#teamfight-tactics): separate
   identities/state, completed-match announcements, rank/trait displays, filtered
-  history, and startup rank baselines. TFT live polling remains disabled.
+  history, current rank/total LP on result lines, and startup rank baselines. TFT live polling remains disabled.
 - [Accounts and player resolution](docs/implemented-features.md#accounts-and-player-resolution):
   username lookup, NA/EUW/KR resolution, linked-account defaults,
   match positions, /add types, /accounts partymates, owner /updatepartymate scans, and teammate LP changes.
 - [Commands and statistics](docs/implemented-features.md#commands-and-champion-statistics):
-  profiles, mastery, histories, OP.GG/Coachless builds, linked pool records naming Wukong and champion/counter/duo statistics with /duo game-mode labels,
+  /winrate graphs with point WR/side buttons, profiles, mastery, histories, OP.GG/Coachless builds, `/championrecord` records, `/buildstats` builds, `/matchups` counters, and duo statistics with /duo game-mode labels,
   role-based OP.GG trends, paged patch notes, rank graphs, /bestplayer 180-day champion rankings with queue/min-games filters,
   /emoji legend, concise command responses, public command directories, deduplicated owner directory,
-  tracked highlights, owner purging, a curated League directory,
-  history refreshes, shared champion-report cooldowns/scan guards,
+  history refreshes, shared champion-report cooldowns (owner exempt)/scan guards,
   server flake tier lists, exact cached /party group records, /synergy 2–5-player lineups with safe follow-ups, and 4 a.m. Pacific recaps with aligned Player (Games)/W/L/LP, tag-free names, persistent pages, catch-up receipts, and /dailyrecap replay.
 - [Timeline analysis and ratings](docs/implemented-features.md#timeline-analysis-and-ratings):
   jungle proximity, three-at-a-time lane comparisons through game end, role-aware match ratings, and manually
   collected aggregate lane statistics and population baselines.
 - [Runtime and storage](docs/implemented-features.md#runtime-and-storage): per-key Riot
-  limits, caching, private migrated runtime data, serialized state transactions,
+  limits, permanent history, private migrated runtime data, serialized state transactions,
   typed configuration, champion icons/Renata aliases, sync retry, single-instance startup, argument-complete logs,
   locked dependencies, pull-request-only CI, and hermetic tests/docs checks.
   Runtime failures also produce sanitized, rate-limited owner DMs.

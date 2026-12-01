@@ -7,8 +7,8 @@ from unittest.mock import AsyncMock, Mock, patch
 import discord
 
 from bot_app.champstats import ChampionStatsReport
-from bot_app.commands.champstats import ChampStatsView
-from bot_app.commands.counterstats import CounterStatsView
+from bot_app.commands.buildstats import ChampStatsView
+from bot_app.commands.matchups import CounterStatsView
 from bot_app.paginator import Paginator
 
 

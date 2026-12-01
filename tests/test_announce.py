@@ -69,6 +69,27 @@ class LiveDisplaySelectTests(unittest.IsolatedAsyncioTestCase):
         view = interaction.edit_original_response.call_args.kwargs["view"]
         self.assertIsInstance(view.children[0], _LiveDisplaySelect)
 
+    async def test_clash_has_flex_options_live_and_after_unavailable_result(self):
+        """Both Clash queues offer working Flex/Solo ranks after game end too."""
+        for queue in (700, 720):
+            live = LiveGameAnnouncement("text", {"gameQueueConfigId": queue}, set())
+            self.assertEqual(
+                {o.value for o in LiveGameAnnouncementView(live).children[0].options},
+                {"players", "flex_rank", "solo_rank", "mastery"})
+            finished = MatchAnnouncement("finished", None, {"info": {"queueId": queue}},
+                                         set(), result_unavailable=True)
+            select = MatchAnnouncementView(finished).children[0]
+            self.assertEqual({o.value for o in select.options},
+                             {"players", "flex_rank", "solo_rank", "mastery"})
+            for value, rank in (("flex_rank", 440), ("solo_rank", 420)):
+                interaction = _select_with_value(select, value)
+                with patch("bot_app.announce.build_announcement_embed",
+                           AsyncMock(return_value=(discord.Embed(), None))) as build:
+                    await select.callback(interaction)
+                build.assert_awaited_once_with(finished, rank_queue_id=rank,
+                                              show_rank_names=True, show_mastery=False)
+                interaction.response.defer.assert_awaited_once()
+
     async def test_flex_lobby_offers_flex_and_solo_rank_options(self) -> None:
         """Verify that a Flex lobby's dropdown offers Flex Rank and Solo Rank instead of Ranks."""
         announcement = LiveGameAnnouncement(
@@ -192,13 +213,24 @@ class RelativeTimestampTests(unittest.TestCase):
                 self.assertIsNotNone(announcement)
                 self.assertTrue(announcement.result_unavailable)
                 self.assertIn(f"{name} — Game Finished", announcement.text)
-                self.assertIn("(~12min)", announcement.text)
+                self.assertIn("(~12min) • <t:1700000000:R>", announcement.text)
                 self.assertNotIn("12:34", announcement.text)
                 self.assertIn("Player#NA1 — Ashe", announcement.text)
                 self.assertNotIn("started", announcement.text)
                 self.assertNotIn("Victory", announcement.text)
                 self.assertNotIn("Defeat", announcement.text)
                 self.assertIn("Detailed results are unavailable from Riot", announcement.text)
+
+    def test_unavailable_result_without_live_text_has_relative_end_timestamp(self) -> None:
+        """The fallback player summary retains the saved completion timestamp."""
+        match = {"info": {
+            "gameEndTimestamp": 1_700_000_000_000,
+            "queueId": 2400, "resultUnavailable": True,
+            "participants": [{"puuid": "p1"}],
+        }}
+        announcement = format_match(match, [TrackedPlayer("p1", "Player#NA1")])
+        self.assertIn("Game Finished** • <t:1700000000:R>", announcement.text)
+        self.assertIn("Player#NA1", announcement.text)
 
     def test_unavailable_result_embed_reuses_live_player_champion_columns(self) -> None:
         """The finished notice reuses stored live rows without post-game controls."""
@@ -237,10 +269,27 @@ class RelativeTimestampTests(unittest.TestCase):
                 self.assertEqual(embed.color, discord.Color.purple())
                 self.assertIsNone(chart)
                 self.assertEqual(view.children, [])
-                build.assert_called_once_with(game, "NA1", highlight_puuids={"p1"})
+                build.assert_called_once_with(game, "NA1", highlight_puuids={"p1"}, queue_id=None, show_rank_names=False, show_mastery=False)
                 add_columns.assert_called_once_with(
                     embed, columns, include_rank_rows=False
                 )
+
+    def test_scoreline_uses_blue_red_order_for_either_tracked_side(self) -> None:
+        """Header scores follow team columns even when the tracked player is red."""
+        match = {"info": {
+            "gameDuration": 1642, "queueId": 420, "gameEndTimestamp": 1700000000000,
+            "participants": [
+                {"puuid": "red", "teamId": 200, "win": False, "kills": 16},
+                {"puuid": "blue", "teamId": 100, "win": True, "kills": 32},
+            ],
+        }}
+        for puuids in (("red",), ("blue",), ("red", "blue")):
+            with self.subTest(puuids=puuids):
+                announcement = format_match(
+                    match, [TrackedPlayer(puuid, puuid) for puuid in puuids]
+                )
+                self.assertIsNotNone(announcement)
+                self.assertIn(" • 32-16", announcement.text.split("\n")[0])
 
     def test_unknown_queue_is_not_filtered_even_with_legacy_ranked_flag(self) -> None:
         """Completed announcements never apply a queue allowlist."""
@@ -502,7 +551,7 @@ class RelativeTimestampTests(unittest.TestCase):
         self.assertNotIn("<t:1700001800:R>", announcement.text)
 
     def test_tft_match_line_shows_tracked_player_lp_change(self) -> None:
-        """The LP delta rides the announcement line only — there is no LP column."""
+        """Current rank, total LP, and LP delta appear on the announcement line."""
         match = {
             "info": {
                 "game_datetime": 1_700_000_000_000,
@@ -521,11 +570,12 @@ class RelativeTimestampTests(unittest.TestCase):
         }
         announcement = format_match(
             match,
-            [TrackedPlayer("p1", "Name#TAG", lp_change="+24 LP")],
+            [TrackedPlayer("p1", "Name#TAG", lp_change="+24 LP",
+                           rank=RankSnapshot(tier="GOLD", division="II", lp=64))],
             require_ranked_queue=False,
             game_type="tft",
         )
-        self.assertIn("| +24 LP", announcement.text)
+        self.assertIn("Gold II (64 LP) | +24 LP", announcement.text)
         self.assertEqual(announcement.lp_changes, {"p1": "+24 LP"})
         with patch("bot_app.announce.load_tft_accounts", return_value={}), patch(
             "bot_app.announce.get_client"

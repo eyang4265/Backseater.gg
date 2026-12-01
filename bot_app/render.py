@@ -23,7 +23,7 @@ from . import ddragon, emoji as emoji_lookup
 from .arena_teams import arena_team_label, arena_team_placement, arena_team_sort_key
 from .match_cache import get_match_cache
 from .positions import POSITION_LABELS, ROLE_ORDER, assign_team_positions, role_sort_key
-from .queues import ARAM_MAYHEM_QUEUE_ID, ARENA_QUEUE_IDS, ARENA_TEAM_SIZES, FLEX_QUEUE_ID
+from .queues import ARAM_MAYHEM_QUEUE_ID, ARENA_QUEUE_IDS, ARENA_TEAM_SIZES, FLEX_QUEUE_ID, CLASH_QUEUE_IDS, RANKED_5S_QUEUE_ID
 from .rating import PlayerRating
 from .ranks import (
     APEX_TIERS,
@@ -254,10 +254,12 @@ def _five_stack_puuids(participants, queue_id, start_ms, known=()) -> set[str]:
     Ranked Flex also qualifies with four known identities and one unknown.
     Otherwise require two prior completed games (three observed live lobbies
     for Mayhem) and half of every member's last ten games in seven days. Skip
-    bots, unknown teams/queues, and Arena. Reads only cached
+    bots, unknown teams/queues, Arena, Ranked 5s, and Clash. Reads only cached
     evidence, so completed views cannot admit partymates or record live games.
     """
     if not isinstance(queue_id, int) or queue_id <= 0 or queue_id in ARENA_QUEUE_IDS:
+        return set()
+    if queue_id == RANKED_5S_QUEUE_ID or queue_id in CLASH_QUEUE_IDS:
         return set()
     known = set(known)
     detected = set()

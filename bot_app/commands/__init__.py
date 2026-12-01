@@ -16,10 +16,10 @@ from . import (
     ai,
     champ,
     bestplayer,
-    championpool,
-    champstats,
+    championrecord,
+    buildstats,
     coachless,
-    counterstats,
+    matchups,
     duo,
     emoji,
     dailyrecap,
@@ -34,6 +34,7 @@ from . import (
     patchnotes,
     party,
     synergy,
+    winrate,
     player,
     purge,
     rankings,
@@ -57,6 +58,8 @@ if TYPE_CHECKING:
 
 LOGGER = logging.getLogger(__name__)
 
+# Worlds command modules remain imported above for re-enabling; their setup
+# functions are intentionally omitted while Worlds slash commands are disabled.
 _SETUPS = (
     player.setup,
     registry.setup,
@@ -66,14 +69,15 @@ _SETUPS = (
     unsetchannel.setup,
     champ.setup,
     bestplayer.setup,
-    championpool.setup,
-    champstats.setup,
-    counterstats.setup,
+    championrecord.setup,
+    buildstats.setup,
+    matchups.setup,
     coachless.setup,
     duo.setup,
     emoji.setup,
     party.setup,
     synergy.setup,
+    winrate.setup,
     dailyrecap.setup,
     flake.setup,
     flakerank.setup,
@@ -96,15 +100,11 @@ _SETUPS = (
     msg.setup,
     purge.setup,
     updatepartymate.setup,
-    worlds.setup,
-    stats.setup,
-    bracket.setup,
-    setworldschannel.setup,
 )
 
 
 def register_all(bot: "discord.Bot") -> None:
-    """Install every command cog on the client."""
+    """Install enabled command cogs on the client; retain disabled Worlds modules."""
     for setup in _SETUPS:
         setup(bot)
     LOGGER.info(

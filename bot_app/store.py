@@ -55,12 +55,7 @@ _LEGACY_RUNTIME_PATHS = {
 }
 
 
-RANK_HISTORY_LIMIT = 500
-EMBED_BUTTON_STATE_LIMIT = 500
-# How many still-open live-game lobbies we keep posted-message records for. A
-# lobby is normally removed the moment its match is announced or the players
-# leave it; this cap only bounds the file if the bot misses that completion.
-LIVE_GAME_MESSAGE_LIMIT = 200
+# Live-post pointers have no count cap; completion cleanup removes closed lobbies.
 
 
 _QUEUE_STATE_KEYS = {SOLO_QUEUE_ID: "solo", FLEX_QUEUE_ID: "flex"}
@@ -224,7 +219,6 @@ def remember_embed_button_state(
                 "payload": payload,
             }
         )
-        states = states[-EMBED_BUTTON_STATE_LIMIT:]
         write_json(EMBED_BUTTON_STATE_PATH, states, indent=2)
 
 
@@ -610,9 +604,7 @@ class PlayerState:
                 for queue_id, key in _QUEUE_STATE_KEYS.items()
             },
             history={
-                int(queue_id): [entry for entry in entries if isinstance(entry, dict)][
-                    -RANK_HISTORY_LIMIT:
-                ]
+                int(queue_id): [entry for entry in entries if isinstance(entry, dict)]
                 for queue_id, entries in (raw.get("history") or {}).items()
                 if str(queue_id).isdigit() and isinstance(entries, list)
             },
@@ -623,7 +615,7 @@ class PlayerState:
         payload: dict[str, Any] = {
             "matches": self.matches,
             "history": {
-                str(key): value[-RANK_HISTORY_LIMIT:]
+                str(key): value
                 for key, value in self.history.items()
             },
         }
@@ -678,7 +670,6 @@ class PlayerState:
             "demotion": bool(attributable and not reset and is_demotion(previous, snapshot)),
         }
         self.history.setdefault(queue_id, []).append(entry)
-        self.history[queue_id] = self.history[queue_id][-RANK_HISTORY_LIMIT:]
         self.ranks[queue_id] = snapshot
         LOGGER.debug(
             "Recorded rank point for queue %s: value=%s delta=%s match=%s",
@@ -752,7 +743,7 @@ class TftPlayerState:
         if not isinstance(raw, dict):
             return cls()
         return cls(
-            matches=dedupe_tail(raw.get("matches") or [], limit=100),
+            matches=dedupe_tail(raw.get("matches") or []),
             initialized=bool(raw.get("initialized", False)),
             rank=RankSnapshot.from_state(raw.get("rank")),
         )
@@ -767,7 +758,7 @@ class TftPlayerState:
 
     def remember(self, match_ids: Iterable[str]) -> None:
         """Remember completed TFT match ids."""
-        self.matches = dedupe_tail([*self.matches, *match_ids], limit=100)
+        self.matches = dedupe_tail([*self.matches, *match_ids])
         self.initialized = True
 
 
@@ -859,9 +850,6 @@ def remember_live_game_snapshot(game_key: str, payload: dict[str, Any]) -> None:
         snapshots = load_live_game_snapshots()
         snapshots.pop(game_key, None)
         snapshots[game_key] = payload
-        if len(snapshots) > LIVE_GAME_MESSAGE_LIMIT:
-            for stale in list(snapshots)[: len(snapshots) - LIVE_GAME_MESSAGE_LIMIT]:
-                del snapshots[stale]
         write_json(LIVE_GAME_SNAPSHOT_PATH, snapshots)
 
 
@@ -894,9 +882,6 @@ def remember_live_game_message(
         if [channel_id, message_id] not in pairs:
             pairs.append([channel_id, message_id])
         records[game_key] = pairs
-        if len(records) > LIVE_GAME_MESSAGE_LIMIT:
-            for stale in list(records)[: len(records) - LIVE_GAME_MESSAGE_LIMIT]:
-                del records[stale]
         save_live_game_messages(records)
 
 

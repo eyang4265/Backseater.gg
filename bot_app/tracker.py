@@ -286,7 +286,7 @@ def _poll_accounts(
 
 
 def _fetch_matches(polls: list[_AccountPoll]) -> dict[str, dict[str, Any]]:
-    """Fetch matches or saved-lobby Mayhem/Clash 403 notices after confirmed ends.
+    """Fetch matches or saved-lobby completion notices after confirmed ends.
 
     Estimated notice durations subtract two minutes for polling delay. Active
     lobbies and other HTTP failures never become unavailable-result notices.
@@ -333,7 +333,7 @@ def _fetch_matches(polls: list[_AccountPoll]) -> dict[str, dict[str, Any]]:
             game = payload.get("game", {}) if isinstance(payload, dict) else {}
             queue_id = game.get("gameQueueConfigId")
             if (
-                error.status_code == 403
+                (error.status_code == 403 or (error.status_code == 404 and queue_id in {700, 720}))
                 and queue_id in LIMITED_RESULT_QUEUE_IDS
             ):
                 detected_end_ms = int(time.time() * 1000)
@@ -344,7 +344,7 @@ def _fetch_matches(polls: list[_AccountPoll]) -> dict[str, dict[str, Any]]:
                         0, int((detected_end_ms - game_start_ms) / 1000) - 120
                     )
                 LOGGER.info(
-                    "Match %s ended but Riot denied its results; posting a completion notice",
+                    "Match %s ended but Riot returned no results; posting a completion notice",
                     match_id,
                 )
                 return match_id, {
@@ -713,6 +713,7 @@ def collect_new_tft_matches() -> list[MatchAnnouncement]:
         for account in pending[match_id]:
             player_state = state.setdefault(account.discord_id, TftPlayerState())
             lp_delta: str | None = None
+            current = None
             if is_ranked:
                 in_queue = ranked_by_account.get(account.discord_id, [])
                 is_only_game = len(in_queue) == 1
@@ -729,6 +730,7 @@ def collect_new_tft_matches() -> list[MatchAnnouncement]:
                     riot_id=account.riot_id,
                     server=account.server,
                     lp_change=lp_delta,
+                    rank=current,
                 )
             )
         announcement = format_match(

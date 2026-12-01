@@ -984,6 +984,17 @@ class FiveStackRowTests(unittest.TestCase):
             split = [dict(p, teamId=200 if p['puuid'] == 'e' else 100) for p in self.roster]
             self.assertFalse(_five_stack_puuids(split, 440, None, set('abcde')))
 
+    def test_ranked_5s_and_clash_never_get_clown_markers(self):
+        """Known and inferred rosters cannot enable clowns in these queues."""
+        from bot_app.render import _five_stack_puuids
+        with patch('bot_app.render.get_match_cache') as cache:
+            for queue in (700, 710, 720):
+                for known in (set(), set('abcd'), set('abcde')):
+                    with self.subTest(queue=queue, known=known):
+                        self.assertFalse(_five_stack_puuids(
+                            self.roster, queue, self.start, known))
+            cache.assert_not_called()
+
     def test_flex_four_known_players_mark_whole_team_on_both_surfaces(self):
         """Four mixed known identities qualify only in Flex without adding the fifth."""
         from contextlib import ExitStack

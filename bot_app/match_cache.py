@@ -24,7 +24,6 @@ LEGACY_MATCH_CACHE_PATH = JSON_DIR / "matches.sqlite"
 
 CURRENT_SCHEMA_VERSION = 6
 
-EMBED_BUTTON_STATE_LIMIT = 500
 
 
 # Weights from PLAN.md §2.3. Gold dominates deliberately; the rest mostly
@@ -493,16 +492,7 @@ class MatchCache:
                     """,
                     (message_id, channel_id, kind, encoded, time.time_ns()),
                 )
-                db.execute(
-                    """
-                    DELETE FROM embed_button_states
-                    WHERE message_id NOT IN (
-                        SELECT message_id FROM embed_button_states
-                        ORDER BY updated_at DESC LIMIT ?
-                    )
-                    """,
-                    (EMBED_BUTTON_STATE_LIMIT,),
-                )
+
             return True
         except (sqlite3.DatabaseError, TypeError, ValueError) as error:
             LOGGER.warning("Could not persist component state: %s", error)
@@ -512,7 +502,7 @@ class MatchCache:
         """Bulk-import legacy JSON component records into the SQLite store."""
         rows = []
         timestamp = time.time_ns()
-        for offset, state in enumerate(states[-EMBED_BUTTON_STATE_LIMIT:]):
+        for offset, state in enumerate(states):
             try:
                 message_id = int(state["message_id"])
                 channel_id = int(state["channel_id"])
@@ -544,39 +534,11 @@ class MatchCache:
             return 0
 
     def prune(self, *, older_than_days: int = 180) -> int:
-        """Prune expired match data and live teammate observations."""
-        if not self._usable:
-            return 0
-        cutoff_ms = int((time.time() - older_than_days * 86400) * 1000)
-        try:
-            with self._lock, self._database() as db:
-                db.execute(
-                    "DELETE FROM live_teammate_history WHERE game_start_ms < ?",
-                    (int((time.time() - 7 * 86400) * 1000),),
-                )
-                ids = [
-                    row[0]
-                    for row in db.execute(
-                        "SELECT match_id FROM matches WHERE game_end_ms < ?",
-                        (cutoff_ms,),
-                    )
-                ]
-                db.executemany(
-                    "DELETE FROM participants WHERE match_id = ?",
-                    [(item,) for item in ids],
-                )
-                db.executemany(
-                    "DELETE FROM match_timelines WHERE match_id = ?",
-                    [(item,) for item in ids],
-                )
-                db.executemany(
-                    "DELETE FROM matches WHERE match_id = ?", [(item,) for item in ids]
-                )
-            LOGGER.info("Pruned %d matches older than %d days", len(ids), older_than_days)
-            return len(ids)
-        except sqlite3.DatabaseError as error:
-            LOGGER.warning("Could not prune match cache: %s", error)
-            return 0
+        """Retain matches, timelines and live observations indefinitely.
+
+        The legacy argument is accepted for maintenance-call compatibility.
+        """
+        return 0
 
     def champion_stats(self, puuid: str) -> list[ChampionStats]:
         """Handle stats."""
@@ -1110,30 +1072,8 @@ class MatchCache:
             return []
 
     def prune_lane_statistics(self, keep_patches: Sequence[str]) -> int:
-        """Drop patch-keyed statistics rows outside the rolling patch window.
-
-        Covers ``lane_matchups``, ``lane_ratings`` and ``rating_baselines``.
-        """
-        if not self._usable or not keep_patches:
-            return 0
-        placeholders = ",".join("?" for _ in keep_patches)
-        try:
-            removed = 0
-            with self._lock, self._database() as db:
-                for table in ("lane_matchups", "lane_ratings", "rating_baselines"):
-                    cursor = db.execute(
-                        f"DELETE FROM {table} WHERE patch NOT IN ({placeholders})",
-                        tuple(keep_patches),
-                    )
-                    removed += max(cursor.rowcount, 0)
-            if removed:
-                with self._lock:
-                    self._lane_statistics_revision += 1
-            LOGGER.info("Pruned %d lane statistics rows outside patch window", removed)
-            return removed
-        except sqlite3.DatabaseError as error:
-            LOGGER.warning("Could not prune lane statistics: %s", error)
-            return 0
+        """Retain all historical patch aggregates; accept legacy callers."""
+        return 0
 
 
 _default_cache: MatchCache | None = None

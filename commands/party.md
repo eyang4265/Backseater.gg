@@ -11,7 +11,7 @@ Usage: `/party [server] [username] [game_mode] [size]`
 - `game_mode` filters queues; `size` selects exactly 3, 4, or 5 known players.
 - Known players are tracked accounts, linked teammates, saved partymates, and the
   selected player. A five-player known group never also counts as a trio or quartet.
-- Uses retained completed-match cache (normally up to 180 days), without fetching
+- Uses retained completed-match cache (retained indefinitely), without fetching
   missing matches. Groups reflect current account registries, not proof of premades.
 - Remakes, unknown queues, Arena, incomplete teams, and unavailable results are excluded.
 - Anyone viewing the report can navigate its pages.

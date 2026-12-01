@@ -182,7 +182,7 @@ def make_poller(
 
 
 def main() -> None:
-    """Handle main."""
+    """Start the bot with Worlds announcement pollers disabled."""
     settings = get_settings()
     configure_logging(settings.log_level)
     # These libraries log their own request/event traffic at DEBUG (every HTTP
@@ -220,6 +220,7 @@ def main() -> None:
         settings.discord_owner_id,
         secrets=(settings.discord_token, settings.riot_api_key, settings.tft_api_key),
     )
+    LOGGER.info("Worlds automatic announcements disabled", extra={"category": "STARTUP"})
     connect_state = ConnectState()
     pollers = [
         make_poller(
@@ -241,9 +242,10 @@ def main() -> None:
             initial_delay_seconds=settings.poll_interval_seconds / 3,
             notifier=notifier,
         ),
-        make_poller(bot, schedule_aware(poll_worlds), interval_seconds=60, notifier=notifier),
-        make_poller(bot, schedule_aware(poll_worlds_schedule, daily=True), interval_seconds=60, notifier=notifier),
-        make_poller(bot, schedule_aware(poll_worlds_schedule_posts), interval_seconds=60, notifier=notifier),
+        # Worlds announcements disabled; retain poller wiring for re-enabling.
+        # make_poller(bot, schedule_aware(poll_worlds), interval_seconds=60, notifier=notifier),
+        # make_poller(bot, schedule_aware(poll_worlds_schedule, daily=True), interval_seconds=60, notifier=notifier),
+        # make_poller(bot, schedule_aware(poll_worlds_schedule_posts), interval_seconds=60, notifier=notifier),
     ]
 
     @bot.event
@@ -287,13 +289,6 @@ def main() -> None:
                 tft_failed,
                 extra={"category": "STARTUP"},
             )
-            if settings.match_cache_enabled:
-                pruned = await asyncio.to_thread(get_match_cache().prune)
-                LOGGER.info(
-                    "Pruned %d expired matches from the cache",
-                    pruned,
-                    extra={"category": "STARTUP"},
-                )
 
         for poller in pollers:
             if not poller.is_running():

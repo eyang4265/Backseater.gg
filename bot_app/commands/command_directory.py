@@ -21,9 +21,9 @@ _LEAGUE_GROUPS = (
     ),
     (
         "Champions & Builds",
-        ("mastery", "champ", "championpool", "champstats", "counterstats", "trends", "coachless"),
+        ("mastery", "champ", "championrecord", "buildstats", "matchups", "trends", "coachless"),
     ),
-    ("Ranks & Records", ("today", "lpgraph", "leaderboard", "bestplayer", "duo", "party", "synergy", "dailyrecap")),
+    ("Ranks & Records", ("today", "lpgraph", "leaderboard", "bestplayer", "winrate", "duo", "party", "synergy", "dailyrecap")),
     ("Community & Setup", ("setchannel", "setworldschannel", "unsetchannel")),
     (
         "Guides & Riot Info",

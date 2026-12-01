@@ -250,7 +250,7 @@ class MatchPollTests(unittest.TestCase):
                 )
 
     def test_finished_clash_other_errors_retry_and_available_results_survive(self) -> None:
-        """Only a retired Clash lobby's 403 may replace a real match payload."""
+        """Retired Clash 403/404 get notices; transient errors retry and real results survive."""
         account = Account("1", "p1", "NA1", "Player#NA1")
         client = Mock()
         for queue_id in (700, 720):
@@ -260,7 +260,14 @@ class MatchPollTests(unittest.TestCase):
                 expected_pending_match_ids={"NA1_123"},
                 finished_live_match_payloads={"NA1_123": payload},
             )
-            for status in (404, 429, 500):
+            with self.subTest(queue_id=queue_id, status=404), patch(
+                "bot_app.tracker.get_client", return_value=client
+            ):
+                client.match.side_effect = RiotAPIError("HTTP 404", status_code=404)
+                result = _fetch_matches([poll])["NA1_123"]
+                self.assertTrue(result["info"]["resultUnavailable"])
+                self.assertEqual(result["info"]["queueId"], queue_id)
+            for status in (429, 500):
                 with self.subTest(queue_id=queue_id, status=status), patch(
                     "bot_app.tracker.get_client", return_value=client
                 ):

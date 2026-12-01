@@ -8,13 +8,14 @@ from typing import Any
 import discord
 
 from .commands.champ import ChampionPositionView
-from .commands.champstats import VIEW_KIND as CHAMPSTATS_VIEW_KIND, ChampStatsView
+from .commands.buildstats import VIEW_KIND as CHAMPSTATS_VIEW_KIND, ChampStatsView
 from .commands.coachless import CoachlessView
-from .commands.counterstats import VIEW_KIND as COUNTERSTATS_VIEW_KIND, CounterStatsView
+from .commands.matchups import VIEW_KIND as COUNTERSTATS_VIEW_KIND, CounterStatsView
 from .commands.trends import TrendsGameLengthView
 from .champstats import ChampionStatsReport, ChoiceRecord
 from .opgg import ChampionStats
 from .daily_summary import RecapPaginator
+from .winrate_view import WinrateView
 from .store import load_embed_button_states
 
 LOGGER = logging.getLogger(__name__)
@@ -47,7 +48,9 @@ def register_persistent_command_views(bot: Any) -> int:
     for state in states:
         payload = state.get("payload", {})
         try:
-            if state["kind"] == "daily_recap":
+            if state["kind"] == "winrate":
+                view = WinrateView(**payload)
+            elif state["kind"] == "daily_recap":
                 view = RecapPaginator(
                     [discord.Embed.from_dict(embed) for embed in payload["embeds"]],
                     page=int(payload.get("page", 0)),

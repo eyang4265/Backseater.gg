@@ -19,7 +19,7 @@ Usage: `/synergy [server] [username] [teammate] [game_mode] [breakdown] [min_gam
 - `game_mode` filters queues. Exact rosters, lineups, and queues remain separate.
 - `min_games` defaults to 3; accepts 1–1,000. Lineups sort by win rate, then games.
   Sample sizes are always shown; a high win rate in few games is weak evidence.
-- Uses retained cache (normally up to 180 days), without fetching missing matches.
+- Uses retained cache (retained indefinitely), without fetching missing matches.
   Shared teams do not prove a premade or that the lineup caused the result.
 - Excludes remakes, unavailable results, bots, co-op AI, Arena, unknown/custom
   queues, incomplete/duplicate team rosters, and inconsistent outcomes.

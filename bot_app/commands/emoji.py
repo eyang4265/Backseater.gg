@@ -25,7 +25,7 @@ def build_emoji_legend() -> discord.Embed:
             "👥 — Saved partymate inferred from repeated same-team games.",
             "😢 — Tracked player with no known same-team companions; solo queue is not confirmed.",
             "🫂 — Exactly two players in the game would otherwise display ⭐.",
-            "🤡 — Five known players, four known + one unknown in Ranked Flex, or an inferred five-stack; not a confirmed party roster.",
+            "🤡 — Five known players, four known + one unknown in Ranked Flex, or an inferred five-stack; not a confirmed party roster. Never shown in Ranked 5s or Clash.",
         )),
         ("Previous game", (
             "👤 — Previous ally, on your team again.",

@@ -7,7 +7,7 @@ from unittest.mock import AsyncMock, Mock, patch
 import discord
 
 from bot_app.counterstats import aggregate
-from bot_app.commands.counterstats import CounterStatsCommands, CounterStatsView, _counter_embed
+from bot_app.commands.matchups import CounterStatsCommands, CounterStatsView, _counter_embed
 from bot_app.counterstats import CounterRecord, CounterStatsReport
 
 
@@ -111,7 +111,7 @@ class CounterStatsTests(unittest.TestCase):
             view = CounterStatsView([], "me", "Garen", "All Games", "Top", False, "player", 1)
             message = Mock(id=123)
             message.channel.get_partial_message.return_value.edit = AsyncMock()
-            with patch("bot_app.commands.counterstats._load_payloads", return_value=[_match("1", win=True)]):
+            with patch("bot_app.commands.matchups._load_payloads", return_value=[_match("1", win=True)]):
                 await CounterStatsCommands(Mock())._finish_scan(message, view, "me", "NA1")
             message.channel.get_partial_message.assert_called_once_with(123)
             message.channel.get_partial_message.return_value.edit.assert_awaited_once()
@@ -126,8 +126,8 @@ class CounterStatsTests(unittest.TestCase):
             message.channel.get_partial_message.return_value.edit = AsyncMock(
                 side_effect=discord.NotFound(Mock(status=404, reason="Not Found"), "Unknown Message")
             )
-            with patch("bot_app.commands.counterstats._load_payloads", return_value=[_match("1", win=True)]), \
-                    patch("bot_app.commands.counterstats.LOGGER") as logger:
+            with patch("bot_app.commands.matchups._load_payloads", return_value=[_match("1", win=True)]), \
+                    patch("bot_app.commands.matchups.LOGGER") as logger:
                 await CounterStatsCommands(Mock())._finish_scan(message, view, "me", "NA1")
             logger.exception.assert_not_called()
             logger.info.assert_called_once()

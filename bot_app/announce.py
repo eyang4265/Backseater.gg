@@ -38,6 +38,7 @@ from .jungle_proximity_render import jungle_chart_checkpoints
 from .premades import remember_game_partymates
 from .queues import (
     FLEX_QUEUE_ID,
+    CLASH_QUEUE_IDS,
     LIMITED_RESULT_QUEUE_IDS,
     RANKED_QUEUE_IDS,
     SOLO_QUEUE_ID,
@@ -290,6 +291,7 @@ def format_match(
     when they were on opposing teams; callers colour the embed by it.
     Mayhem/Clash notices with unavailable results retain stored live player/champion
     details and label their 403-to-start elapsed time as ``(~Nmin)``.
+    Header scores list blue-team kills before red-team kills.
     Saved partymates retain bold 👥 markers in the shared team columns.
     Repeat allies/enemies carry 👤/😈 only from the immediately previous observed game. No separate
     premade summary section is added. Top player lines show 🔥/🥶 for three
@@ -297,7 +299,8 @@ def format_match(
     ARAM: Mayhem and Clash. Their stored live summaries also omit streaks. Ranked
     promotions use 🎉 and demotions 📉 instead, using attributable snapshots
     or saved evidence. Verified pentakills append 🖐️ beside K/D/A in every
-    queue, alongside any streak or rank-change marker.
+    queue, alongside any streak or rank-change marker. Unavailable-result
+    notices include a relative timestamp from the saved completion detection.
     """
     info = match.get("info", {})
     if game_type == "tft":
@@ -325,6 +328,8 @@ def format_match(
             return None
         snapshot = match.get("liveGameSnapshot", {})
         live_text = snapshot.get("text") if isinstance(snapshot, dict) else None
+        ago = _relative_timestamp(info.get("gameEndTimestamp"))
+        ago_suffix = f" • {ago}" if ago else ""
         estimated_duration = info.get("estimatedGameDuration")
         duration_suffix = (
             f" (~{max(0, int(estimated_duration)) // 60}min)"
@@ -340,14 +345,14 @@ def format_match(
                     for line in live_details
                 ]
             summary = (
-                f"**{queue_name(queue_id)} — Game Finished**{duration_suffix}"
+                f"**{queue_name(queue_id)} — Game Finished**{duration_suffix}{ago_suffix}"
             )
             if live_details:
                 summary += "\n" + "\n".join(live_details)
         else:
             body = "\n".join(player.riot_id for player in available_players)
             summary = (
-                f"**{queue_name(queue_id)} — Game Finished**{duration_suffix}\n{body}"
+                f"**{queue_name(queue_id)} — Game Finished**{duration_suffix}{ago_suffix}\n{body}"
             )
         return MatchAnnouncement(
             text=(
@@ -413,17 +418,6 @@ def format_match(
     scoreline = ""
     if len(team_kills) == 2:
         team_ids = sorted(team_kills)
-        if len(results) == 1:
-            tracked_team = next(
-                (
-                    participants_by_puuid[player.puuid].get("teamId")
-                    for player in players
-                    if player.puuid in participants_by_puuid
-                ),
-                None,
-            )
-            if tracked_team in team_ids:
-                team_ids = [tracked_team, next(t for t in team_ids if t != tracked_team)]
         scoreline = f" • {team_kills[team_ids[0]]}-{team_kills[team_ids[1]]}"
 
     if len(results) == 1:
@@ -539,7 +533,7 @@ def _format_tft_match(
     *,
     require_finished: bool,
 ) -> MatchAnnouncement | None:
-    """Format TFT placement results through the shared match announcement path."""
+    """Format TFT placements with current rank, total LP, and attributable LP delta."""
     info = match.get("info", {})
     participants = info.get("participants", []) or []
     if require_finished and not participants:
@@ -562,11 +556,13 @@ def _format_tft_match(
         outcomes.add(outcome)
         place = f"#{placement}" if placement else "Unplaced"
         level = _tft_stat(participant, "level")
+        standing = rank_text(player.rank)
+        rank_suffix = f" | {standing}" if standing else ""
         lp_suffix = f" | {player.lp_change}" if player.lp_change else ""
         lines.append(
             (
                 outcome,
-                f"**{player.riot_id}** — {place} · Level {level or '?'}{lp_suffix}",
+                f"**{player.riot_id}** — {place} · Level {level or '?'}{rank_suffix}{lp_suffix}",
             )
         )
     if not lines:
@@ -915,6 +911,9 @@ async def build_announcement_embed(
                 game,
                 game.get("platformId") or "NA1",
                 highlight_puuids=announcement.highlight_puuids,
+                queue_id=rank_queue_id,
+                show_rank_names=show_rank_names,
+                show_mastery=show_mastery,
             )
             add_team_columns(embed, columns, include_rank_rows=False)
         return embed, None
@@ -1433,7 +1432,7 @@ class _MatchDisplaySelect(discord.ui.Select):
                 default=current == _MATCH_DISPLAY_PLAYERS,
             )
         ]
-        is_flex_match = announcement.match.get("info", {}).get("queueId") == FLEX_QUEUE_ID
+        is_flex_match = announcement.match.get("info", {}).get("queueId") in CLASH_QUEUE_IDS | {FLEX_QUEUE_ID}
         options.append(
             discord.SelectOption(
                 label="Ranked Flex" if is_flex_match else "Ranked Solo",
@@ -1556,7 +1555,10 @@ class _MatchDisplaySelect(discord.ui.Select):
             return
         show_mastery = choice == _MATCH_DISPLAY_MASTERY
         show_rank_names = choice not in (_MATCH_DISPLAY_PLAYERS, _MATCH_DISPLAY_MASTERY)
-        rank_queue_id = SOLO_QUEUE_ID if choice == _MATCH_DISPLAY_RANKINGS else None
+        rank_queue_id = (SOLO_QUEUE_ID if choice == _MATCH_DISPLAY_RANKINGS else
+                         FLEX_QUEUE_ID if choice == _MATCH_DISPLAY_RANKS and
+                         self._announcement.match.get("info", {}).get("queueId") in CLASH_QUEUE_IDS | {FLEX_QUEUE_ID}
+                         else None)
         embed, chart = await build_announcement_embed(
             self._announcement,
             rank_queue_id=rank_queue_id,
@@ -1703,6 +1705,8 @@ class MatchAnnouncementView(GoldView):
             return
         if announcement.result_unavailable:
             discord.ui.View.__init__(self, timeout=None)
+            if announcement.match.get("info", {}).get("queueId") in CLASH_QUEUE_IDS:
+                self.add_item(_FinishedClashDisplaySelect(announcement))
             return
         super().__init__(
             announcement.match,
@@ -1875,7 +1879,7 @@ _LIVE_DISPLAY_DESCRIPTIONS: dict[str, str] = {
 class _LiveDisplaySelect(discord.ui.Select):
     """Pick what the live lobby's name column shows: players, ranks, or mastery.
 
-    Flex lobbies offer separate Flex Rank and Solo Rank options instead of a
+    Flex and Clash lobbies offer separate Flex Rank and Solo Rank options instead of a
     single Ranks entry, since either queue's standings can be shown.
     """
 
@@ -1934,6 +1938,27 @@ class _LiveDisplaySelect(discord.ui.Select):
         )
 
 
+class _FinishedClashDisplaySelect(_LiveDisplaySelect):
+    """Show saved Clash players, Flex/Solo ranks, or mastery after game end."""
+
+    def __init__(self, announcement, active_mode="players"):
+        super().__init__(announcement, active_mode=active_mode, is_flex_lobby=True)
+
+    async def callback(self, interaction):
+        await interaction.response.defer()
+        mode = self.values[0]
+        rank_queue_id = {"flex_rank": FLEX_QUEUE_ID, "solo_rank": SOLO_QUEUE_ID}.get(mode)
+        embed, _chart = await build_announcement_embed(
+            self._announcement,
+            rank_queue_id=rank_queue_id,
+            show_rank_names=mode in ("flex_rank", "solo_rank"),
+            show_mastery=mode == "mastery",
+        )
+        view = discord.ui.View(timeout=None)
+        view.add_item(_FinishedClashDisplaySelect(self._announcement, mode))
+        await interaction.edit_original_response(embed=embed, view=view)
+
+
 class LiveGameAnnouncementView(discord.ui.View):
     """Controls attached to live-game announcements."""
 
@@ -1948,7 +1973,7 @@ class LiveGameAnnouncementView(discord.ui.View):
         super().__init__(timeout=None)
         if announcement.game_type == "tft":
             return
-        is_flex_lobby = announcement.game.get("gameQueueConfigId") == FLEX_QUEUE_ID
+        is_flex_lobby = announcement.game.get("gameQueueConfigId") in CLASH_QUEUE_IDS | {FLEX_QUEUE_ID}
         self.add_item(
             _LiveDisplaySelect(
                 announcement,
@@ -1966,6 +1991,7 @@ async def publish(
 ) -> None:
     """Post each announcement to the configured channel.
 
+    Automatic ARAM results expire one hour after posting.
     One failure is logged and skipped rather than dropping the rest of the batch.
     """
     if not announcements:
@@ -2017,10 +2043,18 @@ async def publish(
                     if chart_bytes is not None
                     else None
                 )
+                send_options = {}
+                if (
+                    announcement.game_type == "lol"
+                    and announcement.match.get("info", {}).get("queueId")
+                    in {450, 2400}
+                ):
+                    send_options["delete_after"] = 3600
                 message = await channel.send(
                     embed=embed,
                     file=chart_file,
                     view=MatchAnnouncementView(announcement),
+                    **send_options,
                 )
                 from .daily_summary import record_announcement
                 await asyncio.to_thread(record_announcement, channel.id, announcement,

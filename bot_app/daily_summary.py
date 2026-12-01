@@ -69,12 +69,8 @@ def completed_window(now):
 
 
 def _prune(state, now):
-    """Prune receipts only after their gaming day leaves the catch-up window."""
-    cutoff = int(now.timestamp()*1000) - 14 * 86400000
-    oldest_day = (completed_window(now)[0].date() - timedelta(days=13)).isoformat()
-    for saved in state["channels"].values():
-        saved["events"] = {k: e for k, e in saved["events"].items() if e["posted_ms"] >= cutoff}
-        saved["sent"] = {k: v for k, v in saved["sent"].items() if k >= oldest_day}
+    """Retain recap events and delivery receipts indefinitely."""
+    return None
 
 
 def _state(now_ms):
@@ -297,7 +293,7 @@ def _mark_page(channel_id, day, progress, embeds=None):
 def latest_recap(channel_id):
     """Read saved embeds with three columns and no unavailable-result counts.
 
-    The latest completed recap remains available after journal events are pruned.
+    The latest completed recap and journal events are retained indefinitely.
     A partially sent newer recap does not replace it. Legacy layouts are upgraded
     without rewriting saved state; games sit beside player names, W/L and LP have
     separate columns, and missing values are blank without losing row alignment.

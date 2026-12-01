@@ -1,5 +1,7 @@
 # `/bracket`
 
+Currently disabled: this command is not registered. Implementation and usage are retained for re-enabling.
+
 Shows the current Worlds bracket as a visible image in the embed, without a
 spoiler cover. During Swiss: five round columns,
 matchups grouped by their entering series record, team logos/names, game scores,

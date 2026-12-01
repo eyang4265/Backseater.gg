@@ -22,19 +22,22 @@ in commits. The protected hard rules remain in the root instruction files.
   limited completed-match coverage, including ARAM: Mayhem (2400), Clash (700),
   and ARAM Clash (720).
   After Spectator confirms one of these lobbies ended, a Match-V5 `403 Forbidden`
-  produces a one-time shared completed-game notice stating that the game finished
+  (or `404 Not Found` for Clash) produces a one-time shared completed-game notice stating that the game finished
   and detailed results are unavailable. Finished Mayhem and Clash embeds use purple,
   including unavailable-result notices and all completed display modes. The notice reuses the stored live-game
   player/champion summary and team columns. It shows the elapsed time from the
   stored game start to the 403, minus two minutes and floored at zero, as
   `(~Nmin)` to compensate for polling delay, while omitting seconds, the stale
-  relative start time, and invented match statistics. Active lobbies never
-  produce a finished notice; `404` responses remain retryable. Successful
+  relative start time, and invented match statistics. Finished notices show a
+  Discord relative end timestamp using the saved completion-detection time. Active lobbies never
+  produce a finished notice; Mayhem `404` responses remain retryable. Successful
   Match-V5 payloads retain their real results, statistics, and controls.
   Explicit `/match` and `/livegame` lookups include every registered tracked
   participant present, so summaries, bold rows, and gold chart highlights stay
   consistent with automatic announcements; an explicitly selected unregistered
   player is included too.
+- Completed-match header scores list blue-team kills before red-team kills,
+  regardless of the tracked player's side or result.
 - Embeds show team columns, tracked-player highlights, duration, and a relative
   end timestamp. The tracked-player summary shows parenthesized K/D/A directly
   after the player name. Team rows use the same `name (K/D/A)` format, omitting
@@ -84,7 +87,7 @@ in commits. The protected hard rules remain in the root instruction files.
   the shared match announcement includes the teammate's current rank and LP change.
   Teammates still never initiate match polling or announcements themselves.
 - Display choices are Players, Ranked Solo, Ratings, Items, and Mastery; Flex
-  replaces Ranked Solo with Ranked Flex and adds Solo Rank. Mastery reuses the
+  and Clash replace Ranked Solo with Ranked Flex and add Solo Rank. Mastery reuses the
   same player/champion data from an earlier live announcement when available,
   otherwise fetching on demand. Ratings and Items retain the completed-match
   header and tracked-player summary above their columns, including after chart
@@ -110,6 +113,12 @@ in commits. The protected hard rules remain in the root instruction files.
   use the configured `3097` emoji when available; the legacy `Stormrazer`
   spelling also resolves. Text is the fallback when neither emoji exists.
 
+Automatic completed ARAM (450) and ARAM: Mayhem (2400) announcements are
+deleted one hour after posting, including unavailable-result finished notices.
+Clash (700) and ARAM Clash (720) finished announcements retain their duration
+and are not automatically deleted. Manual `/match` responses remain. Deletion uses Discord client
+timers; a bot restart cancels pending deletion timers.
+
 ### Live games and lifecycle
 
 - `/livegame` and automatic lobby announcements share team columns, player/champion
@@ -120,8 +129,9 @@ in commits. The protected hard rules remain in the root instruction files.
   Right-to-left player names are isolated from their champion icons so Discord's
   bidirectional layout keeps the icon at the start of each row.
   One automatic announcement is emitted per shared lobby. The persistent Display
-  dropdown replaces names with ranks or champion mastery; Flex offers separate
-  Flex Rank and Solo Rank choices. Ranks never appear in a separate bottom block.
+  dropdown replaces names with ranks or champion mastery; Flex and Clash offer separate
+  Flex Rank and Solo Rank choices. Unavailable Clash results retain Players,
+  Flex Rank, Solo Rank, and Mastery controls using the saved lobby. Ranks never appear in a separate bottom block.
 - Automatic live posts are recorded by `platform:gameId` through
   `store.remember_live_game_message` in private runtime storage. Their shared
   announcement payloads are stored under the same key until cleanup, preserving
@@ -186,7 +196,8 @@ in commits. The protected hard rules remain in the root instruction files.
   teammate identities once per game; saved partymates retain 👥. This applies
   to shared live/completed rows in name, rank, and mastery modes.
 
-- A full five-player team uses 🤡 instead of its registry, lonely, or repeat
+- Ranked 5s (710), Clash (700), and ARAM Clash (720) never show 🤡.
+  In other eligible queues, a full five-player team uses 🤡 instead of its registry, lonely, or repeat
   markers immediately when all five are tracked, linked teammates, or saved
   partymates on the same team. This overrides ⭐ even without cached history.
   Ranked Flex (440) also marks all five when exactly four are known and one is
@@ -231,7 +242,7 @@ in commits. The protected hard rules remain in the root instruction files.
 
 ### Persistent interactions
 
-- Match/live-game, `/champ`, `/coachless`, `/champstats`, and `/counterstats`
+- Match/live-game, `/champ`, `/coachless`, `/buildstats`, and `/matchups`
   controls use stable persistent views.
   Async startup restores them from incrementally updated SQLite records even when
   slash-command sync fails. Existing JSON view state is imported on first use.
@@ -243,6 +254,14 @@ in commits. The protected hard rules remain in the root instruction files.
   chart attachments.
 
 ### Worlds esports announcements
+
+Worlds slash commands `/worlds`, `/stats`, `/bracket`, and `/setworldschannel`
+are disabled in command registration and hidden from help. Their modules and
+usage guides are retained for re-enabling. All three automatic Worlds pollers
+(results, daily schedules/start pings, and schedule-post refreshes) are disabled
+at startup. Saved data and routes remain intact; shared `/setchannel` and
+`/unsetchannel` routing remains available. The descriptions below document the
+retained implementation.
 
 - Worlds schedules/results, player statistics, live records and damage
   charts display directly without spoiler formatting. `/bracket` also shows its
@@ -378,7 +397,7 @@ in commits. The protected hard rules remain in the root instruction files.
   skipping off days; no past date shows a brief empty status. Date changes reset overflow pages; buttons defer
   before editing. Manual schedules refresh scores/status on the adaptive cadence below using direct
   channel edits, preserve the selected date/page, and retain persistent date controls
-  across restarts. Message IDs and selections are retained privately for 14 days;
+  across restarts. Message IDs and selections are retained privately indefinitely;
   deleted messages are forgotten and failed edits retry without reposting.
   Other date headings and dated buttons include abbreviated weekdays. Compact headings
   and aligned columns have no spacer fields or footer.
@@ -481,6 +500,9 @@ in commits. The protected hard rules remain in the root instruction files.
   Traits shows active synergies. Eliminations and damage are not embed columns.
   Tracked participants present in the game have bold Place/Player/Level cells;
   replacement rank/trait cells remain unbolded.
+- TFT announcement lines include the featured player’s current rank and total LP
+  when available; `/tftmatch` fetches the current standing. Automatic ranked
+  announcements show the fresh standing on the latest game in a polling batch.
 - Ranked TFT (1100) LP deltas appear only on announcement lines, not in a column,
   and are attributed only when an account has exactly one new ranked game in that
   poll. Last-seen ranks live in TFT tracker state. Startup calls
@@ -545,7 +567,7 @@ in commits. The protected hard rules remain in the root instruction files.
   tracking or selecting teammate retires a matching partymate.
 - Match `position` slots 1–5 are blue Top/Jungle/Mid/ADC/Support; 6–10 are red.
   `/match`, `/timeline`, `/laning` select from the requested match. `/mastery`,
-  `/matchhistory`, `/matchlist`, `/champstats`, `/counterstats`, and the primary
+  `/matchhistory`, `/matchlist`, `/buildstats`, `/matchups`, and the primary
   `/duo` side select from the lookup account's latest match. Match/timeline/self-test
   accept ordinal references 1–20.
 
@@ -581,8 +603,8 @@ in commits. The protected hard rules remain in the root instruction files.
   start time (gameStartTimestamp, falling back to gameCreation); the boundaries
   are inclusive, and undated matches are excluded. Cached results survive API failures, with incomplete
   accounts and unavailable matches disclosed on every page. Riot-available history
-  is not guaranteed lifetime history; the shared cache still prunes at 180 days,
-  and older matches do not contribute. One roster scan runs at
+  is not guaranteed lifetime history; the shared cache retains matches indefinitely,
+  while this report still selects only the last 180 days. One roster scan runs at
   a time. Acknowledged scan progress and final results edit a normal channel
   message so long scans survive interaction webhook expiry. Duplicate matches, remakes, missing outcomes, and
   unavailable results are excluded; MonkeyKing is grouped as Wukong. Tracked
@@ -608,7 +630,7 @@ in commits. The protected hard rules remain in the root instruction files.
   `/duo` uses the same mode autocomplete and team-aware cached results. Its
   record and empty-result embeds label the selected game mode, or `All Games`
   when no filter is supplied.
-- `/championpool` scans the latest 100 Match-V5 IDs, reading cached payloads
+- `/championrecord` scans the latest 100 Match-V5 IDs, reading cached payloads
   first, then fetching missing matches. It groups non-remake standard
   Summoner's Rift games longer than 15 minutes by recorded role and champion,
   with optional All SR, Ranked Solo/Duo, or Ranked Flex scope. Each role shows
@@ -668,7 +690,7 @@ in commits. The protected hard rules remain in the root instruction files.
   groups never also count as smaller subsets. Each paginated report shows W/L,
   win rate, games, each player's most-played role, and the most-used champion
   lineup. Current registries define membership; shared teams do not prove a
-  premade party. Cache-only coverage (normally 180 days) is documented in command help. Remakes,
+  premade party. Cache-only coverage (retained indefinitely) is documented in command help. Remakes,
   Arena, unknown queues, incomplete teams, and unavailable results are excluded.
   The command acknowledges before lookup and database work. Existing shared
   pagination permits any reader to navigate; field values remain below 1,024.
@@ -701,11 +723,9 @@ in commits. The protected hard rules remain in the root instruction files.
   pages use First/Prev/Next/Last buttons that anyone can use. Buttons acknowledge
   before editing or saving state, and pages and selection restore after restart.
   Single-page recaps omit controls. Per-channel/day delivery receipts survive
-  restarts, and failed sends retry on later polls. Receipt pruning uses the same
-  closed gaming-day boundary as catch-up, including before 4 a.m., so eligible
-  days keep their receipts and cannot repeat after calendar midnight.
+  restarts, and failed sends retry on later polls. Delivery receipts are retained indefinitely to prevent repeat posts.
   Up to 14 closed days catch up after downtime. Events and receipt history are
-  retained for 14 days. A process crash between Discord accepting a page and
+  retained indefinitely. A process crash between Discord accepting a page and
   saving its receipt can cause that message to repeat; normal restart/retry paths
   skip saved deliveries. Removed routes receive no further recaps.
 
@@ -715,7 +735,7 @@ in commits. The protected hard rules remain in the root instruction files.
   other servers' recaps are never used. The command defers before state reads,
   has no options, and explains when no recap has posted yet. Embed pages
   are saved when all automatic recap pages succeed, independently of the
-  14-day event/receipt retention, and survive restarts and pruning. Partial newer
+  permanent event/receipt journal, and survive restarts. Partial newer
   recaps leave the last complete snapshot available. Existing shared pagination
   lets any reader navigate the replay without recomputing the statistics. Legacy
   saved date-range/count headers and collection explanations are removed on replay;
@@ -743,7 +763,7 @@ in commits. The protected hard rules remain in the root instruction files.
   Champion/Role columns. Values remain below 1,024 characters even for five players.
   Any reader can navigate using the shared paginator. Empty and single-page
   follow-up responses omit the view keyword: Pycord rejects an explicit `view=None`.
-- Uses retained player-scoped completed-match cache (normally 180 days), without
+- Uses retained player-scoped completed-match cache (retained indefinitely), without
   a history scan. Excludes remakes, unavailable results, bots, co-op AI, Arena,
   unknown/custom queues, incomplete or duplicate team rosters, and inconsistent
   outcomes. Observed records do not establish causal synergy or premade membership.
@@ -751,18 +771,20 @@ in commits. The protected hard rules remain in the root instruction files.
 
 ### Champion and counter reports
 
-- `/championpool` and `/champstats` share one scan start per 60 seconds per
+- `/championrecord` and `/buildstats` share one scan start per 60 seconds per
   invoking Discord user, across guilds, accounts, and options. A running scan
   blocks another call to either command even after the cooldown elapses.
   Admission is reserved before lookup or other slow work; rejections respond
   ephemerally without scanning. Completion or failure releases the active slot
   while retaining the start cooldown. This process-local guard prevents users
-  from stacking expensive history scans; a bot restart resets it.
-- `/champstats` posts a scan status message before loading all available Riot
+  from stacking expensive history scans; a bot restart resets it. The configured
+  bot owner bypasses the 60-second cooldown across /winrate, /buildstats and
+  /championrecord, but remains subject to the one-running-scan guard.
+- `/buildstats` posts a scan status message before loading all available Riot
   history and required timeline-backed data. It edits that channel message
   with the complete report after the scan, even if the interaction token has
   expired. A removed message ends the refresh quietly. The scan merges the
-  local 180-day cache and falls back to cached results on Riot failure.
+  permanent local cache and falls back to cached results on Riot failure.
   Timelines are fetched only for deduplicated eligible champion games after
   queue/role/patch/duration/remake filtering.
 - Filters include All Games/Ranked/Solo-Duo/Flex, Top/Jungle/Mid/ADC/Support,
@@ -781,7 +803,7 @@ in commits. The protected hard rules remain in the root instruction files.
   while excluding items with an upgrade path. Confirmed no-boot games append once
   per match to private `data/boots.log`: age, end timestamp, champion/role, K-D-A, result,
   and duration.
-- `/counterstats` combines cached and paginated Riot history for a required
+- `/matchups` combines cached and paginated Riot history for a required
   champion and player role. It initially compares all enemy roles, uses champion
   emotes, and sorts by win rate. `filter:true` retains usage above 1%; `laning:true`
   instead measures gold leads over the direct role opponent at 15:00, excluding
@@ -795,7 +817,7 @@ in commits. The protected hard rules remain in the root instruction files.
   handling. `/today` uses configurable recent local-calendar days (one by default),
   `/lpgraph` annotates rank/LP points, and the leaderboard paginates. The versioned
   match cache excludes remakes, respects team membership, migrates older schemas,
-  prunes expired data, and degrades safely when unavailable.
+  retains historical data indefinitely, and degrades safely when unavailable.
 
 ## Timeline analysis and ratings
 
@@ -930,3 +952,44 @@ in commits. The protected hard rules remain in the root instruction files.
   synchronized editable root sections, a 12 KiB budget per root
   file, and existing local link targets/Markdown anchors. Exact commands are in
   [AGENTS.md](../AGENTS.md#verification).
+
+### Filtered personal win rates
+
+Usage: /winrate [username] [champion] [queue] [role] [server]
+
+Defaults to your linked account, all champions, All Games and All Roles.
+All filters combine; remakes and unavailable outcomes are excluded.
+
+Game Duration and Completed Items buttons switch between win-rate graphs.
+All Sides (default), Blue and Red buttons update the record and both graphs
+from the same scanned history. Side is no longer a slash-command option.
+Duration shows games lasting at least 0, 5, 10, ... 60 minutes. Items shows
+games ending with at least 0 through 6 completed items, excluding boots,
+components, consumables and trinkets. Game counts appear above each graph point and win rates (two decimals) below;
+empty samples are gaps. Items use final inventories, not inventory at a
+particular minute. Unknown metadata does not establish completion.
+The selected side record stays above the graph. Anyone can use the buttons.
+Saved reports and graph selections survive restarts without another scan.
+
+Ranked, Ranked Solo/Duo and Ranked Flex include only the 2026 ranked year,
+from January 8 at noon server time. All Games uses all available history.
+Riot history and retained cache are merged and deduplicated; failures mark
+partial history. Long scans fetch the full channel message before uploading graph attachments;
+partial-message edits do not support file uploads in the installed Pycord.
+
+One scan per user at a time and a shared 60-second cooldown apply across
+/winrate, /buildstats and /championrecord. The owner bypasses the cooldown,
+but must still wait for an active scan to finish.
+
+Update the opening in bot_app/winrate.py at the next annual reset.
+
+### Indefinite stored-history retention
+
+Matches, participants, fetched timelines, live encounter observations, rank
+history, persistent component states, lane/rating aggregates, recap events and
+delivery receipts, and Worlds schedule records have no age or count expiry.
+Legacy prune calls are non-destructive. Deleted-message cleanup and completed
+live-post cleanup still remove obsolete operational pointers. Report lookback
+windows (including /bestplayer's 180 days and recap catch-up's 14 days), recent
+encounter rules, and refresh TTLs remain independent of permanent storage.
+Previously pruned records are not restored. Only data actually fetched is stored.

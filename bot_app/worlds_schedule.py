@@ -107,11 +107,6 @@ async def poll_worlds_schedule(bot, *, now=None):
             return
         series = await asyncio.to_thread(fetch_series, include_unknown=True)
         embeds, mapping = schedule_plan(series, now)
-        cutoff = (local.date() - timedelta(days=14)).isoformat()
-        for saved in state["channels"].values():
-            for old_day in list(saved):
-                if old_day < cutoff:
-                    del saved[old_day]
         for channel_id in pending:
             try:
                 channel = bot.get_channel(channel_id) or await bot.fetch_channel(channel_id)

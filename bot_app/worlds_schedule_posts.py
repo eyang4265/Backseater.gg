@@ -13,7 +13,7 @@ LOGGER = logging.getLogger(__name__)
 STATE_PATH = DATA_DIR / "worlds_schedule_posts.json"
 _LOCK = asyncio.Lock()
 _VIEWS = {}
-RETENTION_SECONDS = 14 * 86400
+RETENTION_SECONDS = None  # Stored schedule posts never expire.
 
 
 async def remember_schedule_post(view, channel_id, message_id, *, created=None):
@@ -48,7 +48,7 @@ async def poll_worlds_schedule_posts(bot, *, now=None):
     series = await asyncio.to_thread(fetch_series, include_unknown=True)
     tabs = schedule_tabs(series, now=current)
     for key, record in list(state.items()):
-        remove = current.timestamp() - record["created"] > RETENTION_SECONDS
+        remove = False  # Only deleted Discord messages are forgotten.
         if not remove:
             view = _VIEWS.get(key)
             if view is None:

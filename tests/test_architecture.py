@@ -59,6 +59,15 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                         f"{option.name!r} follows an optional option"
                     )
 
+    def test_renamed_champion_commands(self) -> None:
+        """Register the new public names without their retired names."""
+        bot = discord.Bot()
+        register_all(bot)
+        names = {command.qualified_name for command in self._flatten(bot.pending_application_commands)}
+        self.assertTrue({"buildstats", "championrecord", "matchups"} <= names)
+        self.assertFalse({"champstats", "championpool", "counterstats"} & names)
+        self.assertFalse({"worlds", "stats", "bracket", "setworldschannel"} & names)
+
     def test_player_specific_match_commands_offer_role_slots(self) -> None:
         """Keep the shared blue/red 1-10 player selector on each surface."""
         bot = discord.Bot()
@@ -74,8 +83,8 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             "laning",
             "matchhistory",
             "matchlist",
-            "champstats",
-            "counterstats",
+            "buildstats",
+            "matchups",
             "duo",
         ):
             position = next(

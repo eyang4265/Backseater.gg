@@ -167,7 +167,7 @@ class DailyPollTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(daily._state(0)["channels"]["1"]["sent"]["2026-10-12"], "done")
         await daily.poll_daily_summary(self.bot, now=at(27, 4))
         self.assertEqual(self.channels[1].send.await_count, 15)
-        self.assertNotIn("2026-10-12", daily._state(0)["channels"]["1"]["sent"])
+        self.assertIn("2026-10-12", daily._state(0)["channels"]["1"]["sent"])
         await daily.poll_daily_summary(self.bot, now=at(27, 6))
         self.assertEqual(self.channels[1].send.await_count, 15)
 

@@ -1,4 +1,4 @@
-"""The public ``/counterstats`` champion matchup command."""
+"""The public ``/matchups`` champion matchup command."""
 
 from __future__ import annotations
 
@@ -306,7 +306,7 @@ def _load_timelines(
 
 
 class CounterStatsCommands(commands.Cog):
-    """Register the /counterstats command."""
+    """Register the /matchups command."""
 
     def __init__(self, bot: discord.Bot) -> None:
         self.bot = bot
@@ -328,9 +328,9 @@ class CounterStatsCommands(commands.Cog):
                 embed=_counter_embed(report, view.player_name, view.page), view=view,
             )
         except discord.NotFound:
-            LOGGER.info("/counterstats scan finished after its message was removed")
+            LOGGER.info("/matchups scan finished after its message was removed")
         except Exception:
-            LOGGER.exception("Could not finish /counterstats Riot history scan")
+            LOGGER.exception("Could not finish /matchups Riot history scan")
 
     @discord.slash_command(guild_ids=GUILD_IDS, description="Show champion win rates against every enemy champion")
     @discord.option("champion", description="Champion name", required=True)
@@ -344,7 +344,7 @@ class CounterStatsCommands(commands.Cog):
     @discord.option("server", description="Preferred lookup platform", choices=SERVERS, required=False)
     @discord.option("username", description="League or Discord username (defaults to you)", required=False)
     @discord.option("position", int, description=MATCH_POSITION_DESCRIPTION, min_value=1, max_value=10, required=False)
-    async def counterstats(
+    async def matchups(
         self, ctx, champion, role, queue, filter: bool, laning: bool,
         server, username, position,
     ):

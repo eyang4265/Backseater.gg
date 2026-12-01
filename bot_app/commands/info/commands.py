@@ -59,6 +59,8 @@ _COMMANDS = (
         "Usage: optionally provide a player, `queue`, or `days`.\n\n"
         "**`/leaderboard`** — Rank tracked accounts from saved snapshots.\n"
         "Usage: optionally choose a `queue`.\n\n"
+        "**`/winrate`** — Personal win rate with shared queue scopes.\n"
+        "Usage: optional username, server, champion, queue and role. Use All Sides/Blue/Red and Game Duration/Completed Items buttons for graphs with game counts. Ranked scopes use the current ranked year. Shared 60-second cooldown (owner exempt); one scan at a time.\n\n"
         "**`/bestplayer`** — Rank tracked players by champion win rate over the last 180 days.\n"
         "Usage: optionally set `min_games` (default 10, inclusive) and `queue` (default All Games); roles combined; fetches Riot-available history from the last 180 days with scan progress, then use the page buttons.\n\n"
         "**`/flake`** — Show this server's flake tier list.\n"
@@ -75,11 +77,11 @@ _COMMANDS = (
         "Usage: `champion:<name>` (uses global stats by default); optionally choose `server` and `position`, or use the position buttons.\n\n"
         "**`/trends`** — Compare every OP.GG champion in a role by game-length win rate.\n"
         "Usage: `role:<role>`; use the buttons to show the top 10 at each game-time range.\n\n"
-        "**`/champstats`** — Show your cached record on one champion with rune, final-item, and boot breakdowns.\n"
-        "Usage: `champion:<name>`; optionally choose `queue`, `role`, `server`, `username`, `filter`, or `position:1-10`. Shares a 60-second per-user cooldown with `/championpool`; wait for your scan to finish.\n\n"
-        "**`/championpool`** — Show champion records and win rates by role (MonkeyKing appears as Wukong).\n"
-        "Usage: optionally choose `queue`, `server`, or `username`; defaults to your linked account. Shares a 60-second per-user cooldown with `/champstats`; wait for your scan to finish.\n\n"
-        "**`/counterstats`** — Show a champion's win rate against every enemy champion.\n"
+        "**`/buildstats`** — Show your cached record on one champion with rune, final-item, and boot breakdowns.\n"
+        "Usage: `champion:<name>`; optionally choose `queue`, `role`, `server`, `username`, `filter`, or `position:1-10`. Shares a 60-second per-user cooldown with `/championrecord` and `/winrate`; wait for your scan to finish.\n\n"
+        "**`/championrecord`** — Show champion records and win rates by role (MonkeyKing appears as Wukong).\n"
+        "Usage: optionally choose `queue`, `server`, or `username`; defaults to your linked account. Shares a 60-second per-user cooldown with `/buildstats` and `/winrate`; wait for your scan to finish.\n\n"
+        "**`/matchups`** — Show a champion's win rate against every enemy champion.\n"
         "Usage: `champion:<name> role:<role>`; optionally choose `queue`, `filter`, `server`, `username`, or `position:1-10`, then use the five role buttons.\n\n"
         "**`/coachless`** — Show Coachless.gg rune and item WPA recommendations.\n"
         "Usage: `champion:<name> role:<role>`.",
@@ -104,6 +106,17 @@ _COMMANDS = (
         "**`/unsetchannel`** — Disable Tracked Players, Worlds, or Both (Manage Server).\n"
         "Usage: choose `type` (default Both); disables only the selected routes and their fallback posts.",
     ),
+)
+
+
+# Keep the guides available in source while hiding disabled Worlds commands.
+_DISABLED_WORLDS_COMMANDS = frozenset({"worlds", "stats", "bracket", "setworldschannel"})
+_COMMANDS = tuple(
+    (category, "\n\n".join(
+        entry for entry in entries.split("\n\n")
+        if not any(entry.startswith(f"**`/{name}`**") for name in _DISABLED_WORLDS_COMMANDS)
+    ))
+    for category, entries in _COMMANDS
 )
 
 

@@ -4,7 +4,7 @@ import unittest
 from unittest.mock import patch
 
 from bot_app.champion_pool import aggregate_pool
-from bot_app.commands.championpool import _pool_embed
+from bot_app.commands.championrecord import _pool_embed
 
 
 def match(champion, win, *, role="TOP", queue=420, duration=1800, puuid="player"):
@@ -43,7 +43,7 @@ class ChampionPoolTests(unittest.TestCase):
 
     def test_champion_icon_precedes_name_with_name_fallback(self):
         with patch(
-            "bot_app.commands.championpool.emoji.champion_emoji",
+            "bot_app.commands.championrecord.emoji.champion_emoji",
             side_effect=lambda _champion, *, name: "<:Garen:1>" if name == "Garen" else None,
         ):
             embed = _pool_embed(
@@ -60,7 +60,7 @@ class ChampionPoolTests(unittest.TestCase):
     def test_monkeyking_displays_wukong_with_either_icon_or_text_fallback(self):
         for icon_name in ("Wukong", "MonkeyKing", None):
             with self.subTest(icon_name=icon_name), patch(
-                "bot_app.commands.championpool.emoji.champion_emoji",
+                "bot_app.commands.championrecord.emoji.champion_emoji",
                 side_effect=lambda _champion, *, name: "<:champion:62>" if name == icon_name else None,
             ):
                 embed = _pool_embed(

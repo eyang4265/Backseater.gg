@@ -1,4 +1,4 @@
-"""The public ``/champstats`` cached personal champion-history command."""
+"""The public ``/buildstats`` cached personal champion-history command."""
 
 from __future__ import annotations
 
@@ -273,7 +273,7 @@ def _load_report(
     try:
         patch_window = ()
         payloads = cache.champion_match_payloads(puuid, champion)
-        LOGGER.debug("/champstats: %d cached matches for %s/%s", len(payloads), puuid, champion)
+        LOGGER.debug("/buildstats: %d cached matches for %s/%s", len(payloads), puuid, champion)
         if scan_riot:
             try:
                 client = get_client()
@@ -297,7 +297,7 @@ def _load_report(
                     start += len(match_ids)
                     if len(match_ids) < _MATCH_SCAN_PAGE_SIZE:
                         break
-                LOGGER.debug("/champstats: scanned %d new match ids for %s", len(scanned_ids), puuid)
+                LOGGER.debug("/buildstats: scanned %d new match ids for %s", len(scanned_ids), puuid)
             except RiotAPIError as error:
                 LOGGER.warning("Could not scan Riot match history for %s: %s", puuid, error)
         timelines: dict[str, dict] = {}
@@ -366,7 +366,7 @@ def _load_report(
 
 
 class ChampStatsCommands(commands.Cog):
-    """Register the /champstats command."""
+    """Register the /buildstats command."""
 
     def __init__(self, bot: discord.Bot) -> None:
         self.bot = bot
@@ -390,11 +390,11 @@ class ChampStatsCommands(commands.Cog):
             )
             await remember_view_state(message, VIEW_KIND, view.state_payload())
         except discord.NotFound:
-            LOGGER.info("/champstats scan finished after its message was removed")
+            LOGGER.info("/buildstats scan finished after its message was removed")
         except Exception:
-            LOGGER.exception("Could not finish /champstats Riot history scan")
+            LOGGER.exception("Could not finish /buildstats Riot history scan")
 
-    @discord.slash_command(guild_ids=GUILD_IDS, description="Show your cached champion history")
+    @discord.slash_command(guild_ids=GUILD_IDS, description="Show your champion rune, item, and boot performance")
     @discord.option("champion", description="Champion name", required=True)
     @discord.option("queue", description="Queue scope", choices=QUEUE_SCOPES, required=False)
     @discord.option("role", description="Role filter", choices=ROLE_VALUES, required=False)
@@ -410,7 +410,7 @@ class ChampStatsCommands(commands.Cog):
     @discord.option("filter", bool, description="Hide choices with a play rate below 1%", required=False, default=True)
     @discord.option("position", int, description=MATCH_POSITION_DESCRIPTION, min_value=1, max_value=10, required=False)
     @limit_history_scan
-    async def champstats(self, ctx, champion, queue, role, patch, since_patch, server, username, filter: bool, position):
+    async def buildstats(self, ctx, champion, queue, role, patch, since_patch, server, username, filter: bool, position):
         """Show choices and hold shared scan admission until the report is ready."""
         queue = queue or ALL_GAMES
         role = role or ALL_ROLES
@@ -432,10 +432,10 @@ class ChampStatsCommands(commands.Cog):
                 return
         found = await asyncio.to_thread(lambda: ddragon.catalog().by_query(champion) if ddragon.catalog() else None)
         if found is None:
-            LOGGER.info("/champstats could not resolve champion query %r", champion)
+            LOGGER.info("/buildstats could not resolve champion query %r", champion)
             await ctx.respond(embed=make_embed(f"I could not resolve `{champion}` as a champion."))
             return
-        LOGGER.info("/champstats showing %s for %s (queue=%s)", found.name, target.riot_id, queue)
+        LOGGER.info("/buildstats showing %s for %s (queue=%s)", found.name, target.riot_id, queue)
         message = await ctx.respond(embed=make_embed(
             "Scanning match history…",
             title=f"{found.name} Stats — {target.riot_id}",

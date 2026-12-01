@@ -1,4 +1,4 @@
-"""Public ``/championpool`` report over a bounded recent match window."""
+"""Public ``/championrecord`` report over a bounded recent match window."""
 
 from __future__ import annotations
 
@@ -36,7 +36,7 @@ def _load_matches(puuid: str, server: str) -> tuple[list[dict], int, int]:
             try:
                 payload = client.match(match_id, server)
             except RiotAPIError as error:
-                LOGGER.warning("/championpool could not load %s: %s", match_id, error)
+                LOGGER.warning("/championrecord could not load %s: %s", match_id, error)
                 failures += 1
                 continue
         matches.append(payload)
@@ -100,7 +100,7 @@ class ChampionPoolCommands(commands.Cog):
     @discord.option("server", description="Player's server", choices=SERVERS, required=False)
     @discord.option("username", description="League or Discord username (defaults to you)", required=False)
     @limit_history_scan
-    async def championpool(self, ctx, queue="All SR", server=None, username=None):
+    async def championrecord(self, ctx, queue="All SR", server=None, username=None):
         """Show role records with shared cooldown and in-flight scan protection."""
         log_command(ctx, queue=queue, server=server, username=username)
         await ctx.defer()

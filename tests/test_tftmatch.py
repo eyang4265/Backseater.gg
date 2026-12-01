@@ -27,6 +27,7 @@ class TftMatchResponseTests(unittest.IsolatedAsyncioTestCase):
                 AsyncMock(return_value=Target("me", "NA1", "Me#NA1")),
             ),
             patch("bot_app.commands.tftmatch.get_client", return_value=client),
+            patch("bot_app.commands.tftmatch.fetch_tft_rank", return_value=None),
             patch(
                 "bot_app.commands.tftmatch.format_match",
                 return_value=SimpleNamespace(game_type="tft"),

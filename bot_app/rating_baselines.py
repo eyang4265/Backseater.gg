@@ -130,9 +130,8 @@ def load_baselines(
     :data:`MIN_BASELINE_SAMPLES` for the timeline-derived metrics, and the
     distributions these describe (gold at ten minutes, vision score per
     minute) move slowly enough between patches that pooling costs far less
-    accuracy than the thin-sample noise it avoids. The rolling window is
-    enforced by :meth:`MatchCache.prune_lane_statistics`, so anything still
-    stored is in scope.
+    accuracy than the thin-sample noise it avoids. Historical rows are retained indefinitely; an explicit patches filter
+    limits which stored rows contribute.
     """
     pooled: dict[tuple[str, str], list[float]] = {}
     for row in cache.rating_baseline_stats(patches):

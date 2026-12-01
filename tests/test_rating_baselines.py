@@ -192,8 +192,8 @@ class RatingSampleStorageTests(unittest.TestCase):
             rows = cache.rating_baseline_stats(["14.2"])
             self.assertEqual([row.patch for row in rows], ["14.2"])
 
-    def test_pruning_drops_baselines_outside_the_window(self) -> None:
-        """Verify rating baselines age out on the same rolling patch window."""
+    def test_pruning_retains_historical_baselines(self) -> None:
+        """Historical baseline patches survive maintenance."""
         with TemporaryDirectory() as directory:
             cache = MatchCache(Path(directory) / "matches.sqlite")
             cache.replace_rating_baselines(
@@ -204,7 +204,7 @@ class RatingSampleStorageTests(unittest.TestCase):
             )
             cache.prune_lane_statistics(["14.2"])
             self.assertEqual(
-                [row.patch for row in cache.rating_baseline_stats()], ["14.2"]
+                [row.patch for row in cache.rating_baseline_stats()], ["14.1", "14.2"]
             )
 
 

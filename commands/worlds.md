@@ -1,5 +1,7 @@
 # `/worlds`
 
+Currently disabled: this command is not registered. Implementation and usage are retained for re-enabling.
+
 Shows the full Worlds schedule for today and the next date with scheduled games,
 including every series on those dates. Tomorrow and Yesterday replace adjacent Pacific dates; other dated headings/buttons include the weekday. Dates use America/Los_Angeles; Discord
 renders each start time in your local timezone. Each row shows the matchup,

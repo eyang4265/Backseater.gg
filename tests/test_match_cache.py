@@ -112,14 +112,26 @@ class MatchCacheTests(unittest.TestCase):
                 cache.put(f"NA1_{index:03d}", "NA1", _payload())
             self.assertEqual(len(list(cache.iter_match_payloads())), 105)
 
-    def test_prune_removes_only_old_matches(self) -> None:
-        """Verify that prune removes only old matches."""
+    def test_component_history_exceeds_old_limit(self):
+        """Persistent controls remain available beyond the former 500-row cap."""
+        with TemporaryDirectory() as directory:
+            cache = MatchCache(Path(directory) / "matches.sqlite")
+            states = [{"message_id": i, "channel_id": 1, "kind": "match",
+                       "payload": {}} for i in range(510)]
+            cache.import_embed_button_states(states)
+            cache.remember_embed_button_state(999, 1, "match", {})
+            self.assertEqual(len(cache.load_embed_button_states()), 511)
+
+    def test_prune_retains_old_matches(self) -> None:
+        """Old matches and timelines survive legacy maintenance calls."""
         with TemporaryDirectory() as directory:
             cache = MatchCache(Path(directory) / "matches.sqlite")
             cache.put("old", "NA1", _payload(end=1))
             cache.put("new", "NA1", _payload())
-            self.assertEqual(cache.prune(older_than_days=180), 1)
-            self.assertIsNone(cache.get("old"))
+            cache.put_timeline("old", {"info": {"frames": []}})
+            self.assertEqual(cache.prune(older_than_days=180), 0)
+            self.assertIsNotNone(cache.get("old"))
+            self.assertIsNotNone(cache.get_timeline("old"))
             self.assertIsNotNone(cache.get("new"))
 
     def test_duo_requires_distinct_teammates_and_excludes_remakes(self) -> None:
@@ -241,7 +253,7 @@ class LaneMatchupStatisticsTests(unittest.TestCase):
             cache.write_lane_ratings("TOP", "14.16", {1: (0.4, 20), 2: (-0.4, 20)})
             self.assertEqual(cache.lane_ratings("TOP"), {1: 0.4, 2: -0.4})
             cache.prune_lane_statistics(["14.16"])
-            self.assertEqual(cache.lane_matchup_stats("TOP"), [])
+            self.assertEqual(len(cache.lane_matchup_stats("TOP")), 1)
             self.assertEqual(cache.lane_ratings("TOP"), {1: 0.4, 2: -0.4})
 
 

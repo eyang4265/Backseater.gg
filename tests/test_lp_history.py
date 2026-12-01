@@ -42,8 +42,8 @@ class LpHistoryTests(unittest.TestCase):
         self.assertEqual(state.history[SOLO_QUEUE_ID][0]["d"], 22)
         self.assertIsNone(state.history[SOLO_QUEUE_ID][1]["d"])
 
-    def test_history_caps_at_500_and_legacy_round_trip(self) -> None:
-        """Verify that history caps at 500 and legacy round trip."""
+    def test_history_retains_all_points_and_legacy_round_trip(self) -> None:
+        """Verify history beyond 500 points survives a round trip."""
         state = PlayerState.from_json({"matches": ["m"], "solo": None, "flex": None})
         for index in range(510):
             state.record_rank(
@@ -54,8 +54,8 @@ class LpHistoryTests(unittest.TestCase):
                 timestamp=index,
             )
         loaded = PlayerState.from_json(state.to_json())
-        self.assertEqual(len(loaded.history[SOLO_QUEUE_ID]), 500)
-        self.assertEqual(loaded.history[SOLO_QUEUE_ID][0]["m"], "10")
+        self.assertEqual(len(loaded.history[SOLO_QUEUE_ID]), 510)
+        self.assertEqual(loaded.history[SOLO_QUEUE_ID][0]["m"], "0")
 
     def test_season_reset_has_null_delta(self) -> None:
         """Verify that season reset has null delta."""

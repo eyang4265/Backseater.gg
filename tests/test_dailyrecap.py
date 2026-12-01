@@ -95,7 +95,7 @@ class SnapshotTests(unittest.IsolatedAsyncioTestCase):
             daily._mark_page(1, "2026-10-13", 1)
             self.assertEqual([e.to_dict() for e in daily.latest_recap(1)], [e.to_dict() for e in saved])
             daily.record_announcement(1, announcement("later"), now=at(13)+timedelta(days=30))
-            self.assertNotIn("2026-10-12", daily._state(0)["channels"]["1"]["sent"])
+            self.assertIn("2026-10-12", daily._state(0)["channels"]["1"]["sent"])
             self.assertEqual([e.to_dict() for e in daily.latest_recap(1)], [e.to_dict() for e in saved])
 
 

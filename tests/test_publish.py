@@ -51,3 +51,35 @@ class PublishTests(unittest.IsolatedAsyncioTestCase):
             )
         build.assert_not_awaited()
         self.assertTrue(any("zero channels" in message for message in logs.output))
+
+    async def test_only_aram_results_expire_after_one_hour(self) -> None:
+        """ARAM/Mayhem expire; both Clash queues retain real and unavailable results."""
+        for queue, game_type, unavailable, expires in (
+            (450, "lol", False, True), (720, "lol", False, False),
+            (2400, "lol", True, True), (420, "lol", False, False),
+            (700, "lol", True, False), (700, "lol", False, False),
+            (720, "lol", True, False), (450, "tft", False, False),
+        ):
+            with self.subTest(queue=queue, game_type=game_type):
+                channels = [Mock(id=1, send=AsyncMock()), Mock(id=2, send=AsyncMock())]
+                announcement = MatchAnnouncement(
+                    "finished", None, {"info": {"queueId": queue}}, {"p1"},
+                    game_type=game_type, result_unavailable=unavailable,
+                )
+                with (
+                    patch("bot_app.daily_summary.record_announcement"),
+                    patch("bot_app.announce.load_guild_channels", return_value={}),
+                    patch("bot_app.announce.load_accounts", return_value={}),
+                    patch("bot_app.announce.load_tft_accounts", return_value={}),
+                    patch("bot_app.announce.resolve_announcement_channel", return_value=None),
+                    patch("bot_app.announce.resolve_announcement_channels", return_value=channels),
+                    patch("bot_app.announce.build_announcement_embed", AsyncMock(return_value=(discord.Embed(), None))),
+                    patch("bot_app.announce.remember_match_view_state", AsyncMock()),
+                ):
+                    await publish(Mock(), [announcement])
+                for channel in channels:
+                    options = channel.send.await_args.kwargs
+                    if expires:
+                        self.assertEqual(options["delete_after"], 3600)
+                    else:
+                        self.assertNotIn("delete_after", options)

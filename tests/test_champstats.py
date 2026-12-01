@@ -137,7 +137,7 @@ class ChampionStatsAggregationTests(unittest.TestCase):
         self.assertEqual(report.items, ())
 
     def test_adc_recovers_boot_omitted_from_final_slots_from_timeline(self) -> None:
-        """ADC boots replaced after purchase are recovered for /champstats."""
+        """ADC boots replaced after purchase are recovered for /buildstats."""
         payload = {
             "metadata": {"matchId": "NA1_TIMELINE"},
             "info": {

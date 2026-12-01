@@ -1,5 +1,7 @@
 # `/setworldschannel`
 
+Currently disabled: this command is not registered. Implementation and usage are retained for re-enabling.
+
 Choose a dedicated channel for this server's automatic Worlds posts: the 4 a.m.
 Pacific schedule, series-start alerts, game scores, and final results.
 Requires **Manage Server**. Equivalent to `/setchannel type:Worlds [channel]`.

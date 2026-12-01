@@ -18,7 +18,7 @@ Show the last fully published automatic daily recap. Run `/dailyrecap` with no o
   navigate, and automatic recap buttons survive bot restarts.
 - Recaps post at 4 a.m. Pacific and cover the preceding 4 a.m.–4 a.m. gaming day.
 - If no recap has posted yet, the command explains that the first is pending.
-- The latest recap survives restarts and journal pruning. A partially posted
+- The latest recap survives restarts; journal events and receipts are retained indefinitely. A partially posted
   newer recap does not replace the last complete one.
 
 Results use concise embeds; usage and counting details remain in this help.

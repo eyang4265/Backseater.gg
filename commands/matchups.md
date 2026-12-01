@@ -1,9 +1,9 @@
-# `/counterstats`
+# `/matchups`
 
 Show a selected champion's win rate against every enemy champion in the
 invoking player's completed match history.
 
-Usage: `/counterstats champion:<name> role:<role>`
+Usage: `/matchups champion:<name> role:<role>`
 
 Optional options: `queue`, `filter`, `laning`, `server`, `username`, and
 `position`. Set `filter:true` to show only matchups above 1% usage. Results are

@@ -23,7 +23,7 @@ with at least 20 Ranked Solo/Duo games in the last 180 days.
   matches are disclosed; cached games still contribute if a request fails.
 - Shows scan progress and updates the same message when finished, even for long
   scans. Only one `/bestplayer` history scan runs at a time.
-- Shared cache retention remains 180 days; older games do not contribute.
+- Shared cache storage is indefinite; this report selects only the last 180 days.
 - Remakes, duplicate matches, missing outcomes, and unavailable results are excluded.
 - MonkeyKing is displayed and grouped as Wukong.
 - Linked teammates and inferred partymates are included only if also tracked.

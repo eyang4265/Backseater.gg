@@ -15,6 +15,7 @@ from ..announce import (
     format_match,
     remember_match_view_state,
 )
+from ..ranks import fetch_tft_rank
 from ..services.riot_api import RiotAPIError, get_client
 from .shared import (
     GUILD_IDS,
@@ -101,9 +102,10 @@ class TftMatchCommands(commands.Cog):
             await ctx.respond(embed=make_embed(f"Could not fetch TFT match data: {error}"))
             return
 
+        rank = await asyncio.to_thread(fetch_tft_rank, target.puuid, target.server)
         announcement = format_match(
             match_data,
-            [TrackedPlayer(target.puuid, target.riot_id, target.server)],
+            [TrackedPlayer(target.puuid, target.riot_id, target.server, rank=rank)],
             require_finished=False,
             require_ranked_queue=False,
             game_type="tft",

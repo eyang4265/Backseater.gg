@@ -11,6 +11,7 @@ menus, charts, item placeholders, Arena team colors, and original champion icons
 pentakill in that completed match, alongside any streak or rank-change marker.
 It applies to every League queue with available results, including Mayhem and Clash.
 In Ranked Flex, four known players plus one unknown on a full team gives all five 🤡.
+Ranked 5s, Clash, and ARAM Clash never show 🤡.
 Known players include tracked accounts, linked teammates, and saved partymates.
 This does not save the unknown player as a partymate.
 Known-player markers take priority over previous-game cues. Group markers are
