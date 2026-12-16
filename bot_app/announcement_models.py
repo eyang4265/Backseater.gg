@@ -15,7 +15,7 @@ from .ranks import RankSnapshot
 
 @dataclass(frozen=True)
 class TrackedPlayer:
-    """A featured player, with an attributable previous rank for rank-change cues."""
+    """A featured player with optional rank, LP movement, and missing-LP display."""
 
     puuid: str
     riot_id: str
@@ -23,6 +23,7 @@ class TrackedPlayer:
     lp_change: str | None = None
     rank: RankSnapshot | None = None
     previous_rank: RankSnapshot | None = None
+    show_lp_unavailable: bool = False
 
 
 @dataclass(frozen=True)
@@ -40,12 +41,13 @@ class MatchAnnouncement:
 
 @dataclass(frozen=True)
 class LiveGameAnnouncement:
-    """A lobby posted once when one or more tracked players enter a game."""
+    """A lobby announcement with its original ranked role prediction."""
 
     text: str
     game: dict[str, Any]
     highlight_puuids: set[str]
     game_type: str = "lol"
+    predicted_positions: tuple[str, ...] = ()
 
 
 def match_announcement_payload(announcement: MatchAnnouncement) -> dict[str, Any]:
@@ -70,6 +72,7 @@ def live_game_announcement_payload(
         "game": announcement.game,
         "highlight_puuids": sorted(announcement.highlight_puuids),
         "game_type": announcement.game_type,
+        "predicted_positions": list(announcement.predicted_positions),
     }
 
 
@@ -95,4 +98,5 @@ def live_game_announcement_from_payload(
         game=payload.get("game", {}),
         highlight_puuids=set(payload.get("highlight_puuids", [])),
         game_type=str(payload.get("game_type", "lol")),
+        predicted_positions=tuple(payload.get("predicted_positions") or ()),
     )

@@ -605,6 +605,7 @@ class LivePollTests(unittest.TestCase):
                     patch("bot_app.tracker.load_tracker_state", return_value={}),
                     patch("bot_app.tracker.get_client", return_value=client),
                     patch("bot_app.tracker.fetch_ranks", return_value=None) as ranks,
+                    patch("bot_app.announce.fetch_rank", return_value=None),
                     patch("bot_app.tracker.save_live_game_state"),
                     patch("bot_app.tracker.save_tracker_state") as save_ranks,
                     patch("bot_app.announce.ddragon.catalog", return_value=None),
@@ -888,6 +889,99 @@ class TftPollTests(unittest.TestCase):
         fetch_rank.assert_called_once_with("p1", "NA1")
         self.assertIn("+25 LP", announcements[0].text)
         self.assertEqual(state.rank, after)
+        self.assertEqual([p["v"] for p in state.history], [after.value])
+        saved = TftPlayerState.from_json(state.to_json()).history[-1]
+        self.assertEqual((saved["m"], saved["d"]), ("NA1_2", 25))
+
+    def test_ranked_tft_match_retries_a_stale_standing_without_losing_the_delta(self) -> None:
+        account = Account("1", "p1", "NA1", "Player#NA1")
+        before = RankSnapshot("GOLD", "IV", 50, wins=4, losses=3)
+        after = RankSnapshot("GOLD", "IV", 28, wins=4, losses=4, updated_at=1120)
+        state = TftPlayerState(matches=["NA1_1"], initialized=True, rank=before)
+        client = Mock()
+        client.tft_match_ids.return_value = ["NA1_2", "NA1_1"]
+        client.tft_match.return_value = {
+            "info": {
+                "gameDatetime": 990_000,
+                "queueId": 1100,
+                "participants": [{"puuid": "p1", "placement": 7, "level": 7}],
+            }
+        }
+
+        with (
+            patch("bot_app.tracker.load_tft_accounts", return_value={"1": account}),
+            patch("bot_app.tracker.load_tft_tracker_state", return_value={"1": state}),
+            patch("bot_app.tracker.get_client", return_value=client),
+            patch("bot_app.tracker.fetch_tft_rank", side_effect=[before, after]),
+            patch("bot_app.tracker.save_tft_tracker_state") as save,
+            patch("bot_app.tracker.time.time", return_value=1000) as clock,
+        ):
+            self.assertEqual(collect_new_tft_matches(), [])
+            self.assertEqual(state.matches, ["NA1_1"])
+            self.assertEqual(state.rank, before)
+            save.assert_not_called()
+            clock.return_value = 1120
+            announcements = collect_new_tft_matches()
+            self.assertEqual(collect_new_tft_matches(), [])
+
+        self.assertEqual(len(announcements), 1)
+        self.assertIn("-22 LP", announcements[0].text)
+        self.assertEqual(announcements[0].lp_changes, {"p1": "-22 LP"})
+        self.assertEqual(state.history[-1]["d"], -22)
+
+    def test_ranked_tft_match_posts_without_lp_after_retry_window(self) -> None:
+        account = Account("1", "p1", "NA1", "Player#NA1")
+        before = RankSnapshot("GOLD", "IV", 50, wins=4, losses=3)
+        state = TftPlayerState(matches=["NA1_1"], initialized=True, rank=before)
+        client = Mock()
+        client.tft_match_ids.return_value = ["NA1_2", "NA1_1"]
+        client.tft_match.return_value = {
+            "info": {
+                "game_datetime": 1_000_000,
+                "queue_id": 1100,
+                "participants": [{"puuid": "p1", "placement": 4}],
+            }
+        }
+
+        with (
+            patch("bot_app.tracker.load_tft_accounts", return_value={"1": account}),
+            patch("bot_app.tracker.load_tft_tracker_state", return_value={"1": state}),
+            patch("bot_app.tracker.get_client", return_value=client),
+            patch("bot_app.tracker.fetch_tft_rank", return_value=None),
+            patch("bot_app.tracker.save_tft_tracker_state"),
+            patch("bot_app.tracker.time.time", return_value=1240),
+        ):
+            announcements = collect_new_tft_matches()
+            self.assertEqual(collect_new_tft_matches(), [])
+
+        self.assertEqual(len(announcements), 1)
+        self.assertIn("LP change unavailable", announcements[0].text)
+        self.assertEqual(announcements[0].lp_changes, {})
+        self.assertEqual(state.rank, before)
+
+    def test_multiple_ranked_tft_games_record_one_observed_standing(self) -> None:
+        account = Account("1", "p1", "NA1", "Player#NA1")
+        state = TftPlayerState(initialized=True)
+        client = Mock()
+        client.tft_match_ids.return_value = ["NA1_2", "NA1_1"]
+        client.tft_match.side_effect = lambda match_id, server: {
+            "info": {"queue_id": 1100, "game_datetime": int(match_id[-1]) * 1000,
+                     "participants": [{"puuid": "p1", "placement": 2}]}
+        }
+        after = RankSnapshot("GOLD", "IV", 75, updated_at=300)
+        with (
+            patch("bot_app.tracker.load_tft_accounts", return_value={"1": account}),
+            patch("bot_app.tracker.load_tft_tracker_state", return_value={"1": state}),
+            patch("bot_app.tracker.get_client", return_value=client),
+            patch("bot_app.tracker.fetch_tft_rank", return_value=after) as fetch,
+            patch("bot_app.tracker.save_tft_tracker_state"),
+        ):
+            announcements = collect_new_tft_matches()
+            self.assertEqual(collect_new_tft_matches(), [])
+        self.assertEqual(len(announcements), 2)
+        self.assertTrue(all(not post.lp_changes for post in announcements))
+        fetch.assert_called_once_with("p1", "NA1")
+        self.assertEqual(state.history, [{"t": 300, "v": after.value, "tier": "GOLD"}])
 
     def test_unranked_tft_match_never_looks_up_tft_rank(self) -> None:
         account = Account("1", "p1", "NA1", "Player#NA1")

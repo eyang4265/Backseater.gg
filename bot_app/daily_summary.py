@@ -123,6 +123,19 @@ def record_announcement(channel_id, announcement, *, now=None, names=None):
         write_json(STATE_PATH, state)
 
 
+def announced_lp_changes(game_type, puuid, match_ids):
+    """Read this player's recorded LP for the requested games from the announcement journal."""
+    changes = {}
+    for channel in read_json(STATE_PATH, {}).get("channels", {}).values():
+        events = channel.get("events", {})
+        for match_id in match_ids:
+            event = events.get(f"{game_type}:{match_id}", {})
+            for player in event.get("players", []):
+                if player.get("puuid") == puuid and type(player.get("lp")) is int:
+                    changes[match_id] = player["lp"]
+    return changes
+
+
 def _align_recap_embed(embed):
     """Keep W/L and LP in native columns, with games beside each tag-free name."""
     embed = embed.copy()

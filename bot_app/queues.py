@@ -1,12 +1,10 @@
-"""Queue ids, their display names, and which of them are ranked.
-
-Previously this table existed twice (``live_game.QUEUE_NAMES`` and two copies
-of ``_SELFTEST_RANKED_QUEUES``), which had already drifted apart.
-"""
+"""Shared League and TFT queue labels and queue eligibility rules."""
 
 from __future__ import annotations
 
 import logging
+
+from .queue_labels import LEAGUE_QUEUE_LABELS, TFT_QUEUE_LABELS
 
 LOGGER = logging.getLogger(__name__)
 
@@ -32,6 +30,7 @@ QUEUE_TYPES: dict[int, str] = {
     FLEX_QUEUE_ID: "RANKED_FLEX_SR",
 }
 
+# These queues also feed the existing League stats filters and eligibility rules.
 QUEUE_NAMES: dict[int, str] = {
     400: "Normal (Draft)",
     420: "Ranked Solo/Duo",
@@ -51,7 +50,7 @@ QUEUE_NAMES: dict[int, str] = {
     870: "Co-op vs AI (Intro)",
     880: "Co-op vs AI (Beginner)",
     890: "Co-op vs AI (Intermediate)",
-    900: "URF",
+    900: "ARURF",
     1020: "One for All",
     1300: "Nexus Blitz",
     1400: "Ultimate Spellbook",
@@ -69,18 +68,50 @@ QUEUE_NAMES: dict[int, str] = {
 }
 
 
+_LEAGUE_QUEUE_NAMES = {**LEAGUE_QUEUE_LABELS, **QUEUE_NAMES}
+
+_TFT_CORE_QUEUE_NAMES = {
+    1090: "TFT Normal",
+    TFT_RANKED_QUEUE_ID: "TFT Ranked",
+    1110: "TFT Tutorial",
+    1130: "TFT Hyper Roll",
+    1150: "TFT Double Up",
+    1160: "TFT Double Up (Ranked)",
+}
+_TFT_QUEUE_NAMES = {**TFT_QUEUE_LABELS, **_TFT_CORE_QUEUE_NAMES}
+_TFT_QUEUE_CHOICES = tuple(sorted(set(_TFT_QUEUE_NAMES.values())))
+
+
 def queue_name(queue_id: int | None) -> str:
-    """Handle name."""
+    """Label a completed League match, with a numeric fallback for new queues."""
     if queue_id is None:
         return "Unknown Queue"
-    return QUEUE_NAMES.get(queue_id, f"Queue {queue_id}")
+    return _LEAGUE_QUEUE_NAMES.get(queue_id, f"Queue {queue_id}")
 
 
 def lobby_queue_name(queue_id: int | None) -> str:
-    """Queue label for a live lobby, where an unmapped id is usually a custom game."""
+    """Label a League lobby, with a custom/other fallback for unmapped ids."""
     if queue_id is None:
         return "Unknown Queue"
-    return QUEUE_NAMES.get(queue_id, f"Custom/Other Game (Queue {queue_id})")
+    return _LEAGUE_QUEUE_NAMES.get(queue_id, f"Custom/Other Game (Queue {queue_id})")
+
+
+def tft_queue_name(queue_id: int | None, game_type: str | None = None) -> str:
+    """Label TFT queues, falling back to Riot's game type when available."""
+    if queue_id in _TFT_QUEUE_NAMES:
+        return _TFT_QUEUE_NAMES[queue_id]
+    if game_type:
+        cleaned = game_type.removeprefix("TFT_").replace("_", " ").title()
+        return f"TFT {cleaned}" if not cleaned.startswith("Tft") else cleaned
+    return "Teamfight Tactics"
+
+
+def tft_queue_choices(search: str) -> list[str]:
+    """Return up to 25 matching TFT labels for Discord autocomplete."""
+    query = search.strip().casefold()
+    if not query:
+        return sorted(set(_TFT_CORE_QUEUE_NAMES.values()))
+    return [name for name in _TFT_QUEUE_CHOICES if query in name.casefold()][:25]
 
 
 def is_ranked(queue_id: int | None) -> bool:

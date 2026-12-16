@@ -21,12 +21,13 @@ from .announce import (
     publish_live_games,
     resolve_announcement_channel,
 )
+from .live_roles import log_live_role_result
 from .queues import (
     LIMITED_RESULT_QUEUE_IDS,
     RANKED_QUEUE_IDS,
     TFT_RANKED_QUEUE_ID,
 )
-from .ranks import RankSnapshot, fetch_ranks, fetch_tft_rank, lp_change
+from .ranks import RankSnapshot, fetch_ranks, fetch_tft_rank, lp_change, lp_difference
 from .riot import RiotAPIError, get_client
 from .store import (
     Account,
@@ -59,6 +60,7 @@ MATCH_LOOKBACK = 20
 
 
 _FETCH_WORKERS = 8
+_TFT_RANK_GRACE_SECONDS = 240
 
 
 def _teammate_state_key(puuid: str) -> str:
@@ -175,7 +177,7 @@ def update_all_tft_rank_snapshots() -> tuple[int, int]:
             continue
         entry = state.setdefault(discord_id, TftPlayerState())
         if entry.rank is None:
-            entry.rank = snapshot
+            entry.record_rank(snapshot)
             dirty = True
             seeded += 1
     if dirty:
@@ -424,6 +426,7 @@ def collect_new_matches() -> list[MatchAnnouncement]:
     individual LP change cannot be assigned safely. Teammates encountered and
     snapshotted by the live-game collector use that live baseline when the same
     lobby is later surfaced by a tracked player's completed-match poll.
+    Compare saved ranked live roles with completed results when both are available.
     """
     accounts = load_accounts()
     state = load_tracker_state()
@@ -453,6 +456,7 @@ def collect_new_matches() -> list[MatchAnnouncement]:
         key=lambda mid: matches[mid].get("info", {}).get("gameEndTimestamp", 0)
     )
     ranked_by_player = _ranked_matches_per_player(match_order, matches, participants)
+    live_snapshots = load_live_game_snapshots() if ranked_by_player else {}
 
     announcements: list[MatchAnnouncement] = []
     announced_ids: set[str] = set()
@@ -580,6 +584,9 @@ def collect_new_matches() -> list[MatchAnnouncement]:
 
         announcements.append(announcement)
         announced_ids.add(match_id)
+        snapshot = live_snapshots.get(live_game_key_from_match_id(match_id))
+        if snapshot:
+            log_live_role_result(match_id, snapshot, match_info)
 
     handled_ids = {
         match_id
@@ -641,7 +648,7 @@ async def poll_and_announce(bot: Any) -> None:
 
 @tft_state_transaction()
 def collect_new_tft_matches() -> list[MatchAnnouncement]:
-    """Collect unseen TFT matches without replaying history on first deployment."""
+    """Collect unseen TFT matches, allowing briefly for delayed ranked standings."""
     accounts = load_tft_accounts()
     state = load_tft_tracker_state()
     if not accounts:
@@ -685,9 +692,13 @@ def collect_new_tft_matches() -> list[MatchAnnouncement]:
     with ThreadPoolExecutor(max_workers=min(_FETCH_WORKERS, max(len(pending), 1))) as pool:
         fetched = dict(pool.map(fetch_match, pending.items())) if pending else {}
 
+    def _tft_end_ms(match: dict[str, Any]) -> int:
+        info = match.get("info", {})
+        return int(info.get("game_datetime") or info.get("gameDatetime") or 0)
+
     order = sorted(
         (match_id for match_id, match in fetched.items() if match is not None),
-        key=lambda match_id: fetched[match_id].get("info", {}).get("game_datetime", 0),
+        key=lambda match_id: _tft_end_ms(fetched[match_id]),
     )
 
     def _tft_queue_id(match: dict[str, Any]) -> Any:
@@ -705,32 +716,57 @@ def collect_new_tft_matches() -> list[MatchAnnouncement]:
             ranked_by_account.setdefault(account.discord_id, []).append(match_id)
 
     announcements: list[MatchAnnouncement] = []
+    now = time.time()
     for match_id in order:
         match = fetched[match_id]
         is_ranked = _tft_queue_id(match) == TFT_RANKED_QUEUE_ID
+        match_accounts = pending[match_id]
+        ranks: dict[str, RankSnapshot] = {}
+        waiting_for_rank = False
+        if is_ranked:
+            age = now - _tft_end_ms(match) / 1000
+            for account in match_accounts:
+                in_queue = ranked_by_account[account.discord_id]
+                if in_queue[-1] != match_id:
+                    continue
+                current = fetch_tft_rank(account.puuid, account.server)
+                if current is not None:
+                    ranks[account.discord_id] = current
+                before = state[account.discord_id].rank
+                if (
+                    len(in_queue) == 1
+                    and before is not None
+                    and before.is_ranked
+                    and 0 <= age < _TFT_RANK_GRACE_SECONDS
+                    and (current is None or not current.is_ranked or current.games == before.games)
+                ):
+                    waiting_for_rank = True
+        if waiting_for_rank:
+            # Keep the match and the old LP baseline available for the next poll.
+            continue
+
         players: list[TrackedPlayer] = []
-        fresh_ranks: list[tuple[str, RankSnapshot]] = []
-        for account in pending[match_id]:
-            player_state = state.setdefault(account.discord_id, TftPlayerState())
-            lp_delta: str | None = None
-            current = None
-            if is_ranked:
-                in_queue = ranked_by_account.get(account.discord_id, [])
-                is_only_game = len(in_queue) == 1
-                is_last_game = bool(in_queue) and in_queue[-1] == match_id
-                if is_only_game or is_last_game:
-                    current = fetch_tft_rank(account.puuid, account.server)
-                    if current is not None:
-                        fresh_ranks.append((account.discord_id, current))
-                        if is_only_game:
-                            lp_delta = lp_change(player_state.rank, current)
+        for account in match_accounts:
+            player_state = state[account.discord_id]
+            current = ranks.get(account.discord_id)
+            delta = None
+            if current is not None:
+                before = player_state.rank
+                if (
+                    len(ranked_by_account[account.discord_id]) == 1
+                    and before is not None
+                    and current.games == before.games + 1
+                ):
+                    delta = lp_difference(before, current)
+                player_state.record_rank(current, match_id=match_id, delta=delta)
             players.append(
                 TrackedPlayer(
                     puuid=account.puuid,
                     riot_id=account.riot_id,
                     server=account.server,
-                    lp_change=lp_delta,
+                    lp_change=f"{delta:+d} LP" if delta is not None else None,
                     rank=current,
+                    show_lp_unavailable=is_ranked,
                 )
             )
         announcement = format_match(
@@ -744,8 +780,6 @@ def collect_new_tft_matches() -> list[MatchAnnouncement]:
         # failed fetch stays pending, since that failure is transient.
         for account in pending[match_id]:
             state.setdefault(account.discord_id, TftPlayerState()).remember([match_id])
-        for discord_id, snapshot in fresh_ranks:
-            state.setdefault(discord_id, TftPlayerState()).rank = snapshot
         dirty = True
         if announcement is None:
             continue

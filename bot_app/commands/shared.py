@@ -375,8 +375,8 @@ def resolve_username(
     With nothing supplied, this falls back to the caller's own linked
     account. A Discord mention (Discord renders a typed ``@name`` inside a
     string option as ``<@id>``) is looked up directly against tracked
-    accounts. Anything else is treated as a riot id, with a ``Name#Tag``
-    combined summoner splitting into its own tagline. A supplied server only
+    accounts. Other values are treated as Riot IDs. Whitespace around the
+    ``#`` separator is trimmed, including a pasted line break. A supplied server only
     decides which platform is tried first: NA, EUW, and KR are always swept
     afterwards, so a mis-specified server still finds the account. Which
     platform the account actually lives on is then settled by a summoner-v4

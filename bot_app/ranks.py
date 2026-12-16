@@ -148,13 +148,16 @@ def value_to_rank(value: float | None) -> tuple[str, str, int] | None:
 
 def lp_change(before: RankSnapshot | None, after: RankSnapshot | None) -> str | None:
     """``"+18 LP"`` / ``"-14 LP"``, or None when either side is unusable."""
+    delta = lp_difference(before, after)
+    return f"{delta:+d} LP" if delta is not None else None
+
+
+def lp_difference(before: RankSnapshot | None, after: RankSnapshot | None) -> int | None:
+    """Return signed LP movement across divisions when both standings are known."""
     if before is None or after is None:
         return None
     previous, current = before.value, after.value
-    if previous is None or current is None:
-        return None
-    diff = current - previous
-    return f"{'+' if diff >= 0 else ''}{diff} LP"
+    return current - previous if previous is not None and current is not None else None
 
 
 

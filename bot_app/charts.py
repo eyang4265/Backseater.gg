@@ -19,7 +19,7 @@ import discord
 from . import ddragon
 from .arena_teams import ARENA_TEAM_COLORS, arena_ordinal
 from .queues import ARENA_QUEUE_IDS
-from .ranks import TIER_LABELS, value_to_rank
+from .ranks import APEX_TIERS, TIER_LABELS, value_to_rank
 from .timeline import KillEvent, MatchTimeline
 
 LOGGER = logging.getLogger(__name__)
@@ -33,6 +33,7 @@ try:
     import matplotlib.dates as mdates
     from matplotlib.colors import PowerNorm
     from matplotlib.lines import Line2D
+    from matplotlib.ticker import MaxNLocator
 
     MATPLOTLIB_AVAILABLE = True
 except ImportError:
@@ -1641,18 +1642,26 @@ def build_lp_chart(
     correctly. Each point is annotated with a compact rank label and its LP,
     such as ``G 1`` over ``29LP``.
     """
-    if not MATPLOTLIB_AVAILABLE:
-        return None
+    return render_lp_chart(recent_lp_points(entries, days))
+
+
+def recent_lp_points(entries: Sequence[dict[str, Any]], days: int) -> list[dict[str, Any]]:
+    """Select recorded standings inside the rolling chart window."""
     cutoff = time.time() - max(days, 1) * 86400
-    points = [
+    return [
         entry
         for entry in entries
         if entry.get("v") is not None and entry.get("t", 0) >= cutoff
     ]
-    if not points:
-        LOGGER.debug("Skipping LP chart: no points within %d days", days)
+
+
+def render_lp_chart(
+    points: Sequence[dict[str, Any]], *, show_scale: bool = False
+) -> discord.File | None:
+    """Plot selected standings with per-point labels or a continuous LP scale and endpoint labels."""
+    if not points or not MATPLOTLIB_AVAILABLE:
         return None
-    LOGGER.debug("Building LP chart: points=%d days=%d", len(points), days)
+    LOGGER.debug("Building LP chart: points=%d", len(points))
     with _chart_lock:
         figure, axes = plt.subplots(figsize=(10, 3.2), dpi=_FIGURE_DPI)
         try:
@@ -1664,16 +1673,31 @@ def build_lp_chart(
             axes.plot(x_values, y_values, color=line_color, linewidth=2.2, zorder=2)
             axes.scatter(x_values, y_values, color=line_color, s=42, zorder=3)
             axes.margins(x=0.02, y=0.28)
-            axes.xaxis.set_major_formatter(mdates.DateFormatter("%m/%d"))
-            axes.get_yaxis().set_visible(False)
+            if show_scale and x_values[0] != x_values[-1]:
+                locator = mdates.AutoDateLocator(minticks=3, maxticks=8)
+                axes.xaxis.set_major_locator(locator)
+                axes.xaxis.set_major_formatter(mdates.ConciseDateFormatter(locator))
+                axes.xaxis.get_offset_text().set_color(_MUTED)
+            else:
+                axes.xaxis.set_major_formatter(mdates.DateFormatter("%m/%d"))
+                if x_values[0] == x_values[-1]:
+                    axes.set_xticks([x_values[-1]])
+            if show_scale:
+                axes.yaxis.set_major_locator(MaxNLocator(nbins=4, integer=True))
+                axes.set_ylabel("Total LP", color=_MUTED)
+                axes.tick_params(axis="y", colors=_MUTED, labelsize=9, length=0)
+            else:
+                axes.get_yaxis().set_visible(False)
             axes.tick_params(axis="x", colors=_MUTED, labelsize=10, length=0, pad=8)
             axes.grid(False)
             for side in ("top", "right", "left"):
                 axes.spines[side].set_visible(False)
             axes.spines["bottom"].set_color("#17181d")
             axes.spines["bottom"].set_linewidth(1.2)
-            for x_value, y_value in zip(x_values, y_values):
-                rank_label, lp_label = _lp_point_labels(y_value)
+            for i, (x_value, y_value) in enumerate(zip(x_values, y_values)):
+                if show_scale and i not in (0, len(points) - 1):
+                    continue
+                rank_label, lp_label = _lp_point_labels(y_value, points[i].get("tier"))
                 axes.annotate(
                     rank_label, (x_value, y_value), xytext=(0, 13),
                     textcoords="offset points", ha="center", va="bottom",
@@ -1708,12 +1732,14 @@ _TIER_ABBREVIATIONS = {
 _DIVISION_NUMBERS = {"IV": "4", "III": "3", "II": "2", "I": "1"}
 
 
-def _lp_point_labels(value: float) -> tuple[str, str]:
+def _lp_point_labels(value: float, tier_hint: str | None = None) -> tuple[str, str]:
     """Return the compact rank and LP labels shown above an LP chart point."""
     rank = value_to_rank(value)
     if rank is None:
         return "", ""
     tier, division, lp = rank
+    if tier in APEX_TIERS and tier_hint in APEX_TIERS:
+        tier = tier_hint
     tier_label = TIER_LABELS.get(tier, tier.title())
     tier_abbreviation = _TIER_ABBREVIATIONS.get(tier_label, tier_label[:1].upper())
     division_number = _DIVISION_NUMBERS.get(division, "")

@@ -167,13 +167,15 @@ def track_tft_account(
 
         state = load_tft_tracker_state()
         live = load_tft_live_game_state()
-        if match_ids is None:
-            # Refreshing an identity we already track: leave the remembered
-            # match ids and the live lobby alone, or the next poll would
-            # re-announce games this account has already been announced for.
-            state.setdefault(target_id, TftPlayerState([], initialized))
+        # Rank history belongs to the TFT identity, including across Discord relinks.
+        previous = duplicate or accounts.get(target_id)
+        if previous and previous.puuid == puuid and previous.discord_id in state:
+            state[target_id] = state[previous.discord_id]
+            if not state[target_id].initialized and initialized and match_ids is not None:
+                state[target_id].remember(match_ids)
         else:
-            state[target_id] = TftPlayerState(list(match_ids), initialized)
+            state[target_id] = TftPlayerState(list(match_ids or []), initialized)
+        if not previous or previous.discord_id != target_id or previous.puuid != puuid:
             live.pop(target_id, None)
         if duplicate:
             state.pop(duplicate.discord_id, None)

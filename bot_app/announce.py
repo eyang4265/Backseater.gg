@@ -44,8 +44,9 @@ from .queues import (
     SOLO_QUEUE_ID,
     lobby_queue_name,
     queue_name,
+    tft_queue_name,
 )
-from .ranks import RankSnapshot, fetch_tft_rank, is_demotion, is_promotion
+from .ranks import RankSnapshot, fetch_rank, fetch_tft_rank, is_demotion, is_promotion
 from .rating import PlayerRating, rate_match
 from .render import (
     add_inventory_columns,
@@ -59,6 +60,7 @@ from .render import (
     kda_text,
     make_embed,
     outcome_color,
+    predict_ranked_lobby_positions,
     rank_text,
 )
 from .riot import RiotAPIError, TTLCache, get_client
@@ -448,12 +450,14 @@ def format_match(
 def format_live_game(
     game: dict[str, Any], players: Sequence[TrackedPlayer], *, game_type: str = "lol"
 ) -> LiveGameAnnouncement | None:
-    """Summarize a lobby with prior three-game streaks in its top player lines.
+    """Summarize featured champions and streaks, adding rank and LP in Solo/Duo.
 
-    Record inferred partymates; omit Mayhem/Clash timers and streak markers.
+    Save ranked role predictions with the lobby and record inferred partymates.
+    Omit Mayhem/Clash timers and streak markers.
     """
     if game_type == "tft":
         return _format_tft_live_game(game, players)
+    queue_id = game.get("gameQueueConfigId")
     participants = game.get("participants", []) or []
     catalog = ddragon.catalog()
     lines = []
@@ -476,10 +480,18 @@ def format_live_game(
         link = opgg_url(player.server, player.riot_id)
         name = f"[{player.riot_id}]({link})" if link else player.riot_id
         marker = (
-            "" if game.get("gameQueueConfigId") in LIMITED_RESULT_QUEUE_IDS
+            "" if queue_id in LIMITED_RESULT_QUEUE_IDS
             else streak_marker(player.puuid, player.server, game.get("gameStartTime"))
         )
-        lines.append(f"{emoji_lookup.prefixed(icon, name)} — {champion_name}{marker}")
+        line = f"{emoji_lookup.prefixed(icon, name)} — {champion_name}{marker}"
+        if queue_id == SOLO_QUEUE_ID:
+            snapshot = player.rank
+            server = player.server or game.get("platformId")
+            if snapshot is None and server:
+                snapshot = fetch_rank(player.puuid, server, SOLO_QUEUE_ID)
+            if snapshot is not None:
+                line += f" | {rank_text(snapshot) or 'Unranked'}"
+        lines.append(line)
         highlighted.add(player.puuid)
 
     if not lines:
@@ -491,40 +503,21 @@ def format_live_game(
     ago = _relative_timestamp(start_ms)
     ago_suffix = f" • started {ago}" if ago else ""
     duration_suffix = (
-        "" if game.get("gameQueueConfigId") in LIMITED_RESULT_QUEUE_IDS
+        "" if queue_id in LIMITED_RESULT_QUEUE_IDS
         else f" ({format_duration(game_length)})"
     )
 
     remember_game_partymates(game, live=True)
     return LiveGameAnnouncement(
         text=(
-            f"**{lobby_queue_name(game.get('gameQueueConfigId'))} — Live Game**"
+            f"**{lobby_queue_name(queue_id)} — Live Game**"
             f"{duration_suffix}{ago_suffix}\n" + "\n".join(lines)
         ),
         game=game,
         highlight_puuids=highlighted,
         game_type="lol",
+        predicted_positions=predict_ranked_lobby_positions(game),
     )
-
-
-_TFT_QUEUE_NAMES = {
-    1090: "TFT Normal",
-    1100: "TFT Ranked",
-    1110: "TFT Tutorial",
-    1130: "TFT Hyper Roll",
-    1150: "TFT Double Up",
-    1160: "TFT Double Up (Ranked)",
-}
-
-
-def _tft_queue_name(queue_id: int | None, game_type: str | None = None) -> str:
-    """Human-readable TFT mode, retaining Riot's mode when the queue is new."""
-    if queue_id in _TFT_QUEUE_NAMES:
-        return _TFT_QUEUE_NAMES[queue_id]
-    if game_type:
-        cleaned = game_type.removeprefix("TFT_").replace("_", " ").title()
-        return f"TFT {cleaned}" if not cleaned.startswith("Tft") else cleaned
-    return "Teamfight Tactics"
 
 
 def _format_tft_match(
@@ -533,7 +526,7 @@ def _format_tft_match(
     *,
     require_finished: bool,
 ) -> MatchAnnouncement | None:
-    """Format TFT placements with current rank, total LP, and attributable LP delta."""
+    """Format TFT placements with rank, total LP, and the tracked LP result."""
     info = match.get("info", {})
     participants = info.get("participants", []) or []
     if require_finished and not participants:
@@ -558,7 +551,10 @@ def _format_tft_match(
         level = _tft_stat(participant, "level")
         standing = rank_text(player.rank)
         rank_suffix = f" | {standing}" if standing else ""
-        lp_suffix = f" | {player.lp_change}" if player.lp_change else ""
+        lp_result = player.lp_change
+        if lp_result is None and player.show_lp_unavailable:
+            lp_result = "LP change unavailable"
+        lp_suffix = f" | {lp_result}" if lp_result else ""
         lines.append(
             (
                 outcome,
@@ -577,7 +573,7 @@ def _format_tft_match(
     ended_ms = int(info.get("game_datetime") or info.get("gameDatetime") or 0)
     ago = _relative_timestamp(ended_ms)
     suffix = f" • {ago}" if ago else ""
-    mode = _tft_queue_name(
+    mode = tft_queue_name(
         info.get("queue_id") or info.get("queueId"),
         info.get("tft_game_type") or info.get("tftGameType"),
     )
@@ -620,7 +616,7 @@ def _format_tft_live_game(
     start_ms = game.get("gameStartTime") or int(time.time() * 1000) - length * 1000
     ago = _relative_timestamp(start_ms)
     suffix = f" • started {ago}" if ago else ""
-    mode = _tft_queue_name(game.get("gameQueueConfigId"), game.get("gameType"))
+    mode = tft_queue_name(game.get("gameQueueConfigId"), game.get("gameType"))
     text = (
         f"**{mode} — Live Game** ({format_duration(length)}){suffix}\n"
         + "\n".join(f"**{player.riot_id}**" for player in present)
@@ -983,6 +979,7 @@ async def build_live_game_embed(
         highlight_puuids=announcement.highlight_puuids,
         show_rank_names=show_rank_names,
         show_mastery=show_mastery,
+        predicted_positions=announcement.predicted_positions,
     )
     add_team_columns(embed, columns, include_rank_rows=False)
     return embed

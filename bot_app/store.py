@@ -726,27 +726,28 @@ def remember_processed_match_ids(match_ids: Iterable[str]) -> set[str]:
 
 @dataclass
 class TftPlayerState:
-    """Per-TFT-account match history, first-poll migration, and last TFT rank.
-
-    ``rank`` is the account's most recently seen Ranked TFT standing, kept only
-    so a completed-match announcement can show the LP delta since the previous
-    ranked game the same way League announcements do.
-    """
+    """Remember polled matches, the LP-delta baseline, and dated Ranked TFT standings."""
 
     matches: list[str] = field(default_factory=list)
     initialized: bool = False
     rank: RankSnapshot | None = None
+    history: list[dict[str, Any]] = field(default_factory=list)
 
     @classmethod
     def from_json(cls, raw: Any) -> "TftPlayerState":
         """Decode one TFT tracker record."""
         if not isinstance(raw, dict):
             return cls()
-        return cls(
+        rank = RankSnapshot.from_state(raw.get("rank"))
+        state = cls(
             matches=dedupe_tail(raw.get("matches") or []),
             initialized=bool(raw.get("initialized", False)),
-            rank=RankSnapshot.from_state(raw.get("rank")),
+            rank=rank,
+            history=list(raw.get("history") or []),
         )
+        if "history" not in raw and rank and rank.updated_at:
+            state.record_rank(rank)
+        return state
 
     def to_json(self) -> dict[str, Any]:
         """Encode one TFT tracker record."""
@@ -754,7 +755,20 @@ class TftPlayerState:
             "matches": self.matches,
             "initialized": self.initialized,
             "rank": self.rank.to_state() if self.rank else None,
+            "history": self.history,
         }
+
+    def record_rank(
+        self, snapshot: RankSnapshot, *, match_id: str | None = None, delta: int | None = None
+    ) -> None:
+        """Store the standing and any signed change attributable to a single TFT match."""
+        self.rank = snapshot
+        value = snapshot.value
+        if value is not None:
+            point = {"t": snapshot.updated_at or int(time.time()), "v": value, "tier": snapshot.tier}
+            if match_id and delta is not None:
+                point.update(m=match_id, d=delta)
+            self.history.append(point)
 
     def remember(self, match_ids: Iterable[str]) -> None:
         """Remember completed TFT match ids."""

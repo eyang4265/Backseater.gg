@@ -342,6 +342,31 @@ class RelativeTimestampTests(unittest.TestCase):
         self.assertIn("<t:1700000000:R>", announcement.text)
 
 
+    def test_live_solo_rank_is_shown_for_each_featured_player(self) -> None:
+        players = [
+            TrackedPlayer("p1", "Player#EUW", "EUW1"),
+            TrackedPlayer("mate", "Mate#EUW", "EUW1", rank=RankSnapshot()),
+            TrackedPlayer("unknown", "Unknown#EUW", "EUW1"),
+        ]
+        game = {
+            "gameQueueConfigId": SOLO_QUEUE_ID,
+            "participants": [{"puuid": p.puuid, "championId": 1} for p in players],
+        }
+        with patch("bot_app.announce.fetch_rank", side_effect=[RankSnapshot("GOLD", "II", 64), None]) as fetch:
+            live = format_live_game(game, players)
+            self.assertEqual([args.args for args in fetch.call_args_list], [
+                ("p1", "EUW1", SOLO_QUEUE_ID), ("unknown", "EUW1", SOLO_QUEUE_ID),
+            ])
+        _, ranked, unranked, unavailable = live.text.splitlines()
+        self.assertIn("Gold II (64 LP)", ranked)
+        self.assertTrue(unranked.endswith(" | Unranked"))
+        self.assertNotIn(" | ", unavailable)
+
+        game["gameQueueConfigId"] = FLEX_QUEUE_ID
+        with patch("bot_app.announce.fetch_rank") as fetch:
+            self.assertNotIn(" | ", format_live_game(game, players).text)
+            fetch.assert_not_called()
+
     def test_format_live_game_includes_a_relative_start_timestamp(self) -> None:
         """Keep relative starts while omitting elapsed timers for Mayhem/Clash."""
         game = {

@@ -8,7 +8,8 @@ import logging
 import discord
 from discord.ext import commands
 
-from ..announce import _TFT_QUEUE_NAMES, _tft_queue_name
+from ..lp_history import tft_match_lp_changes
+from ..queues import TFT_RANKED_QUEUE_ID, tft_queue_choices, tft_queue_name
 from ..render import format_duration
 from ..services.riot_api import RiotAPIError, get_client
 from .shared import (
@@ -29,21 +30,21 @@ _FILTER_LOOKBACK = 40
 _FETCH_BATCH = 5
 
 
-def _queue_choices(_ctx: discord.AutocompleteContext) -> list[str]:
-    """Human-readable TFT queue names offered by the ``queue`` filter."""
-    return sorted(set(_TFT_QUEUE_NAMES.values()))
+def _queue_choices(ctx: discord.AutocompleteContext) -> list[str]:
+    """Suggest matching TFT modes, including custom and rotating queues."""
+    return tft_queue_choices(ctx.value or "")
 
 
 def _match_queue_name(info: dict) -> str:
     """Resolve a completed TFT match's mode label the way announcements do."""
-    return _tft_queue_name(
+    return tft_queue_name(
         info.get("queue_id") or info.get("queueId"),
         info.get("tft_game_type") or info.get("tftGameType"),
     )
 
 
-def _history_line(match: dict, puuid: str) -> tuple[str, bool] | None:
-    """One compact history row for ``puuid`` plus whether it was a top-4 finish."""
+def _history_line(match: dict, puuid: str, *, lp_change: int | None = None) -> tuple[str, int] | None:
+    """Return the formatted row and numeric placement used in the history summary."""
     info = match.get("info", {})
     participant = next(
         (
@@ -56,25 +57,23 @@ def _history_line(match: dict, puuid: str) -> tuple[str, bool] | None:
     if participant is None:
         return None
     placement = int(participant.get("placement") or 0)
-    if not placement:
+    if placement < 1:
         return None
     top_four = placement <= 4
     level = participant.get("level") or "?"
-    eliminated = (
-        participant.get("players_eliminated")
-        or participant.get("playersEliminated")
-        or 0
-    )
     game_length = float(info.get("game_length") or info.get("gameLength") or 0)
     # Match-V1 `game_datetime` is already the game-end time; adding the game
     # length on top of it put this timestamp a whole game into the future.
     ended = int(int(info.get("game_datetime") or info.get("gameDatetime") or 0) / 1000)
     ago = f" · <t:{ended}:R>" if ended else ""
     medal = "🥇" if placement == 1 else ("✅" if top_four else "❌")
+    result = f"{medal} **#{placement}**"
+    if (info.get("queue_id") or info.get("queueId")) == TFT_RANKED_QUEUE_ID and lp_change is not None:
+        result += f" · {lp_change:+d} LP"
     return (
-        f"{medal} **#{placement}** · Lvl {level} · {eliminated} elim · "
+        f"{result} · Lvl {level} · "
         f"{_match_queue_name(info)} ({format_duration(round(game_length))}){ago}",
-        top_four,
+        placement,
     )
 
 
@@ -87,7 +86,7 @@ class TftMatchHistoryCommands(commands.Cog):
 
     @discord.slash_command(
         guild_ids=GUILD_IDS,
-        description="Show a player's recent TFT placements",
+        description="Show recent TFT placements and recorded Ranked TFT LP changes",
     )
     @discord.option("server", description="Server", choices=SERVERS, required=False)
     @discord.option(
@@ -98,11 +97,11 @@ class TftMatchHistoryCommands(commands.Cog):
     @discord.option(
         "queue",
         description="Filter by TFT queue, such as TFT Ranked or TFT Double Up",
-        autocomplete=discord.utils.basic_autocomplete(_queue_choices),
+        autocomplete=_queue_choices,
         required=False,
     )
     async def tftmatchhistory(self, ctx, server, username, queue):
-        """List recent TFT games for a target, mirroring ``/matchhistory``."""
+        """Show recent placements, their average, and recorded ranked LP changes."""
         log_command(ctx, server=server, username=username, queue=queue)
         await ctx.defer()
         try:
@@ -134,8 +133,9 @@ class TftMatchHistoryCommands(commands.Cog):
             )
             return
 
+        lp_changes = await asyncio.to_thread(tft_match_lp_changes, target.puuid, match_ids)
         lines: list[str] = []
-        wins = 0
+        placements: list[int] = []
         filtered_out = 0
         want = queue.casefold() if queue else None
         for start in range(0, len(match_ids), _FETCH_BATCH):
@@ -159,13 +159,13 @@ class TftMatchHistoryCommands(commands.Cog):
                 if want and want not in _match_queue_name(info).casefold():
                     filtered_out += 1
                     continue
-                row = _history_line(result, target.puuid)
+                row = _history_line(result, target.puuid, lp_change=lp_changes.get(match_id))
                 if row is None:
                     filtered_out += 1
                     continue
-                line, top_four = row
+                line, placement = row
                 lines.append(line)
-                wins += int(top_four)
+                placements.append(placement)
                 if len(lines) >= _HISTORY_COUNT:
                     break
 
@@ -185,10 +185,12 @@ class TftMatchHistoryCommands(commands.Cog):
             )
             return
 
-        losses = len(lines) - wins
+        wins = sum(place <= 4 for place in placements)
+        losses = len(placements) - wins
+        average = sum(placements) / len(placements)
         embed = make_embed(
             "\n\n".join(lines),
-            title=f"TFT Match History — {target.riot_id} ({wins} top 4 · {losses} bottom 4)",
+            title=f"TFT Match History — {target.riot_id} ({wins} top 4 · {losses} bottom 4 · Avg placement {average:.2f})",
         )
         set_tft_player_author(embed, target, name=f"{target.riot_id}'s TFT History")
         await ctx.respond(embed=embed)

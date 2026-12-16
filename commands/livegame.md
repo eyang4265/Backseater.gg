@@ -1,7 +1,10 @@
 # `/livegame`
 
 Shows a live League lobby using the same embed and controls as automatic live
-announcements. Leave options blank to use your linked account.
+announcements. Leave options blank to use your linked account. In Ranked Solo/Duo,
+each featured player's current rank and LP appear beside their champion.
+In Ranked Solo/Duo and Flex, team rows are ordered by roles inferred from Smite
+and recent completed ranked matches.
 
 Usage: `/livegame [server] [username]`. `username` accepts a League or Discord name.
 

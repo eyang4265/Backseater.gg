@@ -4,8 +4,14 @@ import unittest
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
+from bot_app import daily_summary
+from bot_app.store import Account, save_accounts, save_tracker_state, write_json
+from tests.support import temporary_state
+
 from bot_app.lp_history import (
     since_local_days,
+    solo_match_lp_changes,
+    tft_match_lp_changes,
     since_local_midnight,
     summarize,
     summary_text,
@@ -13,6 +19,28 @@ from bot_app.lp_history import (
 from bot_app.queues import SOLO_QUEUE_ID
 from bot_app.ranks import RankSnapshot
 from bot_app.store import PlayerState
+
+
+class MatchDeltaLookupTests(unittest.TestCase):
+    def test_tracker_precedence_teammates_and_legacy_journal_are_player_specific(self):
+        games = ["one", "two", "batch", "old"]
+        history = PlayerState(history={SOLO_QUEUE_ID: [
+            {"m": "one", "d": 0}, {"s": "batch", "m": None, "d": None},
+        ]})
+        with temporary_state():
+            save_accounts({"1": Account("1", "league", "NA1", "One#NA1")})
+            save_tracker_state({"1": history, "teammate:league": PlayerState(
+                history={SOLO_QUEUE_ID: [{"m": "two", "d": -15}]})})
+            events = {
+                "lol:one": {"players": [{"puuid": "league", "lp": 10}]},
+                "lol:batch": {"players": [{"puuid": "league", "lp": 99}]},
+                "lol:old": {"players": [{"puuid": "other", "lp": 20}, {"puuid": "league", "lp": -9}]},
+                "tft:old": {"players": [{"puuid": "tft", "lp": 35}]},
+            }
+            write_json(daily_summary.STATE_PATH, {"channels": {"1": {"events": events}}})
+            self.assertEqual(solo_match_lp_changes("league", games), {"one": 0, "two": -15, "old": -9})
+            self.assertEqual(tft_match_lp_changes("tft", games), {"old": 35})
+            self.assertEqual(tft_match_lp_changes("league", games), {})
 
 
 class LpHistoryTests(unittest.TestCase):

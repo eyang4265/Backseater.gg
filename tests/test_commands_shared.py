@@ -103,10 +103,15 @@ class TargetResolutionTests(unittest.TestCase):
             combined = resolve_username(
                 self.ctx, None, "Name#Tag", include_icon=False
             )
+            pasted = resolve_username(
+                self.ctx, None, "The Honored One\n#NA11", include_icon=False
+            )
             platform_tag = resolve_username(
                 self.ctx, None, "Name#EUW1", include_icon=False
             )
         self.assertEqual(combined.puuid, "explicit")
+        self.assertEqual(pasted.puuid, "explicit")
+        self.assertIn(call("The Honored One", "NA11", "NA1"), client.puuid.mock_calls)
         self.assertEqual(platform_tag.server, "EUW1")
         self.assertIn(call("Name", "EUW1", "EUW1"), client.puuid.mock_calls)
 

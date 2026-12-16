@@ -11,6 +11,8 @@ with at least 20 Ranked Solo/Duo games in the last 180 days.
 - `min_games` must be a positive integer; omitted, it defaults to **10 or more games**.
 - `queue` defaults to `All Games`; select `Ranked` for Solo/Duo and Flex combined,
   or a named queue such as Ranked Solo/Duo, Ranked Flex, ARAM, or Arena.
+  ARURF (900) and pick-your-champion URF (1900) are separate choices.
+  Older URF matches recorded by Riot under 900 appear under ARURF.
 - Games and win rates count only the selected queue scope, combining roles.
 - Includes all qualifying champions for every tracked account. Ties in win rate use games played, then champion name and account ID.
 - Shows aligned player, champion, win rate, W/L, and games columns with plain

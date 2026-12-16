@@ -147,27 +147,27 @@ runtime data, caches, and migration backups out of Git.
 ## Implemented features
 
 - [League announcements and controls](docs/implemented-features.md#league-announcements-and-persistent-controls):
-  shared `/match` and `/livegame` pipelines, all completed queues, rank LP tracking,
-  RTL, 🔥/🥶 streaks except Mayhem/Clash, 🎉/📉 rank changes, 🖐️ pentakills, ⭐/👥 over prior-game 👤/😈/🔄 cues,
-  blue–red scores, Em ranks,
-  match deduplication, purple Mayhem/Clash embeds and ~Nmin notices (Clash 403/404) minus two minutes, timer-free live views, all-queue teammate summaries,
+  shared `/match` and `/livegame` pipelines, all completed queues, queue labels, rank LP tracking,
+  learned live roles, RTL, 🔥/🥶 streaks except Mayhem/Clash, 🎉/📉 rank changes, 🖐️ pentakills, ⭐/👥 over prior-game 👤/😈/🔄 cues,
+  blue–red scores, Em ranks, live Solo/Duo rank/LP, match deduplication,
+  purple Mayhem/Clash embeds, ~Nmin notices (Clash 403/404, −2min), timer-free lobbies, all-queue teammates,
   third-live-game partymate detection, Mayhem three-lobby evidence, bold 👥 names, 😢 solo, 🫂 for two stars, 🤡 stacks/Flex four-known except Ranked 5s/Clash, Arena team-colored charts, persistent
   Display/Chart controls, seven-slot ADC inventories, boot and Stormrazor item recovery,
-  live cleanup; relative end times; ARAM/Mayhem expire in 1h; Clash Flex/Solo controls.
+  live cleanup, relative ends, 1h ARAM/Mayhem expiry, Clash Flex/Solo.
 - [Worlds](docs/implemented-features.md#worlds-esports-announcements): `/worlds`,
   `/stats`, `/bracket`, and `/setworldschannel` disabled; code retained. Automatic
   Worlds schedules, results, and start pings disabled; saved data/routes retained.
 - [Teamfight Tactics](docs/implemented-features.md#teamfight-tactics): separate
-  identities/state, completed-match announcements, rank/trait displays, filtered
-  history, current rank/total LP on result lines, and startup rank baselines. TFT live polling remains disabled.
+  identities/state, completed-match announcements, rank/trait displays, queue-filtered
+  history, signed LP with standings retry, and `/tftlpgraph`. TFT live polling is off.
 - [Accounts and player resolution](docs/implemented-features.md#accounts-and-player-resolution):
-  username lookup, NA/EUW/KR resolution, linked-account defaults,
+  multiline Riot IDs, NA/EUW/KR lookup, linked defaults,
   match positions, /add types, /accounts partymates, owner /updatepartymate scans, and teammate LP changes.
 - [Commands and statistics](docs/implemented-features.md#commands-and-champion-statistics):
-  /winrate graphs with point WR/side buttons, profiles, mastery, histories, OP.GG/Coachless builds, `/championrecord` records, `/buildstats` builds, `/matchups` counters, and duo statistics with /duo game-mode labels,
-  role-based OP.GG trends, paged patch notes, rank graphs, /bestplayer 180-day champion rankings with queue/min-games filters,
+  /winrate graphs with point WR/side buttons, profiles, mastery, Solo/Duo LP history, OP.GG/Coachless builds, `/championrecord` records, `/buildstats` builds, `/matchups` counters, and duo statistics with /duo game-mode labels,
+  OP.GG role trends, patch notes, rank graphs, /bestplayer 180-day champion rankings with queue/min-games filters,
   /emoji legend, concise command responses, public command directories, deduplicated owner directory,
-  history refreshes, shared champion-report cooldowns (owner exempt)/scan guards,
+  /matchhistory roles, history refreshes, shared champion-report cooldowns/scan guards,
   server flake tier lists, exact cached /party group records, /synergy 2–5-player lineups with safe follow-ups, and 4 a.m. Pacific recaps with aligned Player (Games)/W/L/LP, tag-free names, persistent pages, catch-up receipts, and /dailyrecap replay.
 - [Timeline analysis and ratings](docs/implemented-features.md#timeline-analysis-and-ratings):
   jungle proximity, three-at-a-time lane comparisons through game end, role-aware match ratings, and manually

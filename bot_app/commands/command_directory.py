@@ -33,6 +33,7 @@ _LEAGUE_GROUPS = (
 _TFT_GROUPS = (
     ("Accounts", ("tftadd", "tftupdate")),
     ("Matches", ("tftmatch", "tftmatchhistory")),
+    ("Ranks", ("tftlpgraph",)),
     ("Guide", ("tftcommands",)),
 )
 

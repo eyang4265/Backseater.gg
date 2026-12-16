@@ -12,6 +12,8 @@ in commits. The protected hard rules remain in the root instruction files.
 - `/match`, automatic announcements, and `/selftest` use the shared completed-match
   pipeline in `bot_app/announce.py`. It has no queue filter: all completed games
   are eligible, including non-ranked, rotating, custom, and unknown queue ids.
+  Completed matches, live lobbies, and match history use shared queue labels
+  from Riot and League client data. Unknown IDs retain a numeric fallback.
   Only `queues.RANKED_QUEUE_IDS` (Solo/Duo 420, Flex 440) trigger ranked LP lookups
   and rank-history writes. Processing is chronological against one permanent
   global ledger of completed match ids, so shared games are stored once and an
@@ -123,6 +125,15 @@ timers; a bot restart cancels pending deletion timers.
 
 - `/livegame` and automatic lobby announcements share team columns, player/champion
   rows, inferred positions, ranks/win rates, duration, and a relative start timestamp.
+  Ranked Solo/Duo and Flex predict one role per teammate using Smite and champion-role
+  frequencies learned from the last 90 days of cached ranked results. The model gives
+  games a 30-day half-life, skips remakes and incomplete role labels, and refreshes
+  from the existing cache every five minutes when used. Champion tags fill gaps in
+  the data. Saved live predictions stay fixed across display toggles and are
+  compared with Riot's completed role labels when the same roster is available.
+  Ranked Solo/Duo shows each featured player's current tier, division, and LP
+  beside their champion in the summary. Players without a Solo/Duo entry show
+  `Unranked`. A failed rank lookup leaves the player's champion line intact.
   Mayhem, Clash, and ARAM Clash omit elapsed timers and streak icons, showing
   `<queue> — Live Game` without a parenthesized duration; their relative start
   timestamps remain available.
@@ -500,12 +511,21 @@ retained implementation.
   Traits shows active synergies. Eliminations and damage are not embed columns.
   Tracked participants present in the game have bold Place/Player/Level cells;
   replacement rank/trait cells remain unbolded.
+- `/tftlpgraph` plots a tracked account’s dated Ranked TFT standings over 1–365
+  days (default 30). It accepts the same player options as `/tftmatchhistory`.
+  The displayed LP change is the difference between the first and last visible
+  standings. The tracker saves one observed rank for the latest ranked game in
+  a polling batch and retains dated baselines from older tracker state.
 - TFT announcement lines include the featured player’s current rank and total LP
   when available; `/tftmatch` fetches the current standing. Automatic ranked
   announcements show the fresh standing on the latest game in a polling batch.
-- Ranked TFT (1100) LP deltas appear only on announcement lines, not in a column,
-  and are attributed only when an account has exactly one new ranked game in that
-  poll. Last-seen ranks live in TFT tracker state. Startup calls
+- Ranked TFT (1100) LP changes appear on announcement lines and beside placements
+  in `/tftmatchhistory`. The poller records a per-game delta when it finds one new
+  ranked match and the account’s ranked game count advances by one. For a recent
+  game with a ranked baseline, a missing or unchanged standings response can
+  defer the announcement to another poll during the first four minutes after
+  the match. Ranked announcements show `LP change unavailable` when the bot
+  cannot attribute a signed change. Last-seen ranks live in TFT tracker state. Startup calls
   `tracker.update_all_tft_rank_snapshots` after League rank initialization to seed
   missing baselines without overwriting ranks advanced by a real game.
 - `game_datetime` is already the end timestamp; do not add game length. Renderers
@@ -513,8 +533,9 @@ retained implementation.
   and player damage, plus trait `style`/`tier_current`. Hosting platform comes from
   `PLATFORM_gameid`. Registered names come from the TFT registry; other names use
   spectator `riotId` then a regionally correct account-v1 lookup.
-- `/tftmatchhistory` shows up to ten placements with level, eliminations, mode,
-  optional queue filter, and a top-four/bottom-four record. `/match`, `/livegame`,
+- `/tftmatchhistory` shows up to ten placements with level, mode,
+  an optional searchable queue filter with custom and rotating modes,
+  a top-four/bottom-four record, and average placement across the displayed games. `/match`, `/livegame`,
   and `/matchhistory` remain League-only. `/profile` appends a TFT standing only
   when a target is linked and `RiotClient.tft_league_entries` returns a rank;
   absent links/ranks or lookup failures omit the line.
@@ -525,6 +546,8 @@ retained implementation.
   Discord mention and optional `server`, resolved by `shared.resolve_username` /
   `target_for`. Omitted players default to the caller's linked account. Commands
   requiring a match default to that account's latest match.
+- Pasted Riot IDs may have whitespace around `#`, including a line break
+  between the game name and tag. Spaces within the game name are preserved.
 - Riot-ID resolution sweeps NA1/EUW1/KR via `routing.lookup_platforms`; `server`
   selects the first candidate. Account-v1 is regionally routed but cannot establish
   the hosting platform, so `RiotClient.home_platform` probes summoner-v4 across
@@ -625,8 +648,15 @@ retained implementation.
   missing or empty notes gracefully. Full entries are shown without a character
   cutoff, separated by blank lines. Long output splits into numbered embeds
   at entry/word boundaries, each with at most 4,000 description characters.
-- `/matchhistory` filters by champion and mode (Normal Draft, Ranked Flex,
-  Ranked Solo/Duo, Arena, ARAM), shows up to ten matching results, and totals W/L.
+- `/matchhistory` shows up to ten matching results and their W/L record.
+  The optional `role` filter (Top, Jungle, Mid, ADC, or Support) uses the selected
+  player's recorded Match-V5 position on Summoner's Rift and combines with
+  champion and game mode. Role searches page through Riot's available history
+  until ten games match, the history runs out, or the search reaches its time
+  budget. Unavailable matches or interrupted searches are reported as partial.
+  Solo/Duo rows show the selected player’s signed LP change when recorded.
+  Both histories match tracker entries or saved announcement deltas by player and
+  match ID. Games without an attributable change omit the LP label.
   `/duo` uses the same mode autocomplete and team-aware cached results. Its
   record and empty-result embeds label the selected game mode, or `All Games`
   when no filter is supplied.

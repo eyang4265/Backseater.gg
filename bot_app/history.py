@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from .queues import queue_name
+from .queues import SOLO_QUEUE_ID, queue_name
 
 
 def match_history_score(matches: list[dict[str, Any]], puuid: str) -> tuple[int, int]:
@@ -41,12 +41,15 @@ def format_match_history_line(
     *,
     champion_label: str,
     time_label: str,
+    lp_change: int | None = None,
 ) -> str:
-    """One readable recent-game entry for a Discord embed description."""
+    """Format one result with its recorded Ranked Solo/Duo LP change when available."""
     cs = participant.get("totalMinionsKilled", 0) + participant.get(
         "neutralMinionsKilled", 0
     )
     outcome = "Victory" if participant.get("win") else "Defeat"
+    if info.get("queueId") == SOLO_QUEUE_ID and lp_change is not None:
+        outcome += f" · {lp_change:+d} LP"
     kda = f"{participant.get('kills', 0)}/{participant.get('deaths', 0)}/{participant.get('assists', 0)}"
     return (
         f"{'🟦' if participant.get('win') else '🟥'} **{champion_label}** — {outcome}\n"

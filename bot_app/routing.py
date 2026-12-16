@@ -133,11 +133,11 @@ def opgg_champion_url(
 def split_riot_id(
     summoner: str | None, tag: str | None
 ) -> tuple[str | None, str | None]:
-    """Accept a combined ``Name#Tag`` in the summoner field.
+    """Split a combined Riot ID, trimming whitespace around the separator.
 
     An explicitly supplied tag always wins over one embedded in the name.
     """
     if summoner and "#" in summoner and tag is None:
         name, _, tag_part = summoner.partition("#")
-        return name, tag_part
+        return name.strip(), tag_part.strip()
     return summoner, tag

@@ -31,13 +31,14 @@ def _match(match_id: str, *, placement: int, queue_id: int = 1100, puuid: str = 
 class HistoryLineTests(unittest.TestCase):
     def test_top_four_and_first_place_markers(self) -> None:
         line, top = _history_line(_match("NA1_1", placement=1), "me")
-        self.assertTrue(top)
+        self.assertEqual(top, 1)
         self.assertIn("🥇", line)
         self.assertIn("#1", line)
+        self.assertNotIn("elim", line)
         self.assertIn("TFT Ranked", line)
 
         line, top = _history_line(_match("NA1_2", placement=6), "me")
-        self.assertFalse(top)
+        self.assertEqual(top, 6)
         self.assertIn("❌", line)
 
     def test_missing_participant_is_dropped(self) -> None:
@@ -50,7 +51,7 @@ class HistoryLineTests(unittest.TestCase):
 
 
 class CommandTests(unittest.IsolatedAsyncioTestCase):
-    async def _run(self, *, queue=None, ids, matches):
+    async def _run(self, *, queue=None, ids, matches, deltas=None):
         ctx = SimpleNamespace(
             author=SimpleNamespace(id=1),
             defer=AsyncMock(),
@@ -70,6 +71,8 @@ class CommandTests(unittest.IsolatedAsyncioTestCase):
             lambda fn, *a, **k: _immediate(fn, *a, **k),
         ), patch(
             "bot_app.commands.tftmatchhistory.set_tft_player_author"
+        ), patch(
+            "bot_app.commands.tftmatchhistory.tft_match_lp_changes", return_value=deltas or {}
         ):
             await cog.tftmatchhistory.callback(cog, ctx, None, None, queue)
         return ctx
@@ -83,8 +86,21 @@ class CommandTests(unittest.IsolatedAsyncioTestCase):
         }
         ctx = await self._run(ids=ids, matches=matches)
         embed = ctx.respond.call_args.kwargs["embed"]
-        self.assertIn("2 top 4 · 1 bottom 4", embed.title)
+        self.assertIn("2 top 4 · 1 bottom 4 · Avg placement 3.67", embed.title)
         self.assertEqual(embed.description.count("\n\n"), 2)
+
+    async def test_ranked_placements_get_the_change_for_the_exact_match(self) -> None:
+        ids = ["1", "2", "3", "4"]
+        matches = {
+            "1": _match("1", placement=2), "2": _match("2", placement=7),
+            "3": _match("3", placement=1, queue_id=1160), "4": _match("4", placement=4),
+        }
+        ctx = await self._run(ids=ids, matches=matches, deltas={"1": 21, "2": -31, "3": 50})
+        rows = ctx.respond.call_args.kwargs["embed"].description.split("\n\n")
+        self.assertIn("**#2** · +21 LP", rows[0])
+        self.assertIn("**#7** · -31 LP", rows[1])
+        self.assertNotIn(" LP", rows[2])
+        self.assertNotIn(" LP", rows[3])
 
     async def test_queue_filter_excludes_other_modes(self) -> None:
         ids = ["NA1_1", "NA1_2"]
@@ -94,7 +110,7 @@ class CommandTests(unittest.IsolatedAsyncioTestCase):
         }
         ctx = await self._run(queue="TFT Ranked", ids=ids, matches=matches)
         embed = ctx.respond.call_args.kwargs["embed"]
-        self.assertIn("1 top 4 · 0 bottom 4", embed.title)
+        self.assertIn("1 top 4 · 0 bottom 4 · Avg placement 2.00", embed.title)
 
 
 async def _immediate(fn, *args, **kwargs):

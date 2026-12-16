@@ -12,11 +12,11 @@ from collections import defaultdict
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Sequence
+from typing import Any, Iterator, Sequence
 
 from .config import DATA_DIR, JSON_DIR, migrate_legacy_sqlite_file
 from .lane_matchups.extract import LaneOutcome
-from .queues import queue_name
+from .queues import FLEX_QUEUE_ID, SOLO_QUEUE_ID, queue_name
 
 LOGGER = logging.getLogger(__name__)
 MATCH_CACHE_PATH = DATA_DIR / "matches.sqlite"
@@ -1003,6 +1003,46 @@ class MatchCache:
         except sqlite3.DatabaseError as error:
             LOGGER.warning("Could not replace rating baselines: %s", error)
             return 0
+
+    def ranked_role_matches(
+        self, since_ms: int, until_ms: int, versions: dict[str, int]
+    ) -> Iterator[tuple[str, int, int, dict[str, Any]]]:
+        """Yield recent ranked matches whose cached row has changed."""
+        if not self._usable:
+            return
+        with self._lock, self._database() as db:
+            rows = db.execute(
+                """
+                SELECT match_id, rowid FROM matches
+                WHERE game_end_ms BETWEEN ? AND ? AND queue_id IN (?, ?)
+                """,
+                (since_ms, until_ms, SOLO_QUEUE_ID, FLEX_QUEUE_ID),
+            ).fetchall()
+
+        changed = [
+            row["rowid"] for row in rows
+            if versions.get(row["match_id"]) != row["rowid"]
+        ]
+        for first in range(0, len(changed), 32):
+            batch = changed[first:first + 32]
+            placeholders = ",".join("?" for _ in batch)
+            with self._lock, self._database() as db:
+                payloads = db.execute(
+                    f"""
+                    SELECT match_id, rowid, game_end_ms, payload FROM matches
+                    WHERE rowid IN ({placeholders})
+                      AND game_end_ms BETWEEN ? AND ? AND queue_id IN (?, ?)
+                    """,
+                    (*batch, since_ms, until_ms, SOLO_QUEUE_ID, FLEX_QUEUE_ID),
+                ).fetchall()
+            for row in payloads:
+                try:
+                    info = json.loads(row["payload"]).get("info") or {}
+                except (json.JSONDecodeError, AttributeError):
+                    info = {}
+                if not isinstance(info, dict):
+                    info = {}
+                yield row["match_id"], row["rowid"], row["game_end_ms"], info
 
     def iter_match_payloads(self):
         """Yield every cached match payload, oldest first.

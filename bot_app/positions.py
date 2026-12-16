@@ -2,15 +2,15 @@
 
 The Spectator API doesn't report lane assignments — that only exists post-game
 in match-v5 — so a live lobby's rows have to be inferred. Smite is a reliable
-signal for Jungle; the rest is a best-effort read of Data Dragon's champion
-tags, resolved for the whole team at once so each team always gets exactly one
-of each role.
+signal for Jungle. Ranked predictions can use learned champion-role frequencies
+alongside the Data Dragon tags. The assignment is resolved for the whole team.
 """
 
 from __future__ import annotations
 
 import itertools
 import logging
+import math
 from typing import Any, Mapping, Sequence
 
 LOGGER = logging.getLogger(__name__)
@@ -105,6 +105,8 @@ def assign_team_positions(
     champion_internal_ids: Sequence[str],
     champion_tags: Mapping[str, Sequence[str]],
     known_positions: Sequence[str | None] | None = None,
+    *,
+    role_counts: Mapping[int, Mapping[str, float]] | None = None,
 ) -> list[str]:
     """Give each of a team's players exactly one role — no gaps, no duplicates.
 
@@ -112,11 +114,11 @@ def assign_team_positions(
     Top, and since rows are ordered by whichever roles are present, that
     shifted every row below the gap. Resolving the team together avoids it.
 
-    Signals are applied strongest first: Smite (unambiguous, and more reliable
+    Signals are applied strongest first: Smite (more reliable in ordinary games
     than Riot's own ``teamPosition``, which mislabels invade and duo-jungle
-    starts), then Riot's reported position where available, then champion tags
-    — scored across every permutation of the roles still open, at most 5! but
-    in practice a handful.
+    starts), then reported positions where available. Score the remaining
+    assignments together using learned counts with a champion-tag prior.
+    Without learned counts, use the existing champion-tag scores.
     """
     count = len(participants)
     known = list(known_positions or [None] * count)
@@ -145,11 +147,26 @@ def assign_team_positions(
     if open_indices and len(open_roles) == len(open_indices):
         names = [champion_internal_ids[index] for index in open_indices]
         tags = [champion_tags.get(name, ()) for name in names]
+        counts = [
+            (role_counts or {}).get(participants[index].get("championId"), {})
+            for index in open_indices
+        ]
+        scores = [
+            {role: _fit_score(role, name, tag) for role in open_roles}
+            for name, tag in zip(names, tags)
+        ]
+        if any(counts):
+            scores = [
+                {
+                    role: math.log(observed.get(role, 0.0) + 0.5 * (1 + score))
+                    for role, score in prior.items()
+                }
+                for observed, prior in zip(counts, scores)
+            ]
         best = max(
             itertools.permutations(open_roles),
             key=lambda permutation: sum(
-                _fit_score(role, names[slot], tags[slot])
-                for slot, role in enumerate(permutation)
+                scores[slot][role] for slot, role in enumerate(permutation)
             ),
         )
         for slot, index in enumerate(open_indices):

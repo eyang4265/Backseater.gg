@@ -15,15 +15,24 @@ import time
 import unicodedata
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
-from typing import Any, Callable, Iterable, Sequence
+from typing import Any, Callable, Iterable, Mapping, Sequence
 
 import discord
 
 from . import ddragon, emoji as emoji_lookup
 from .arena_teams import arena_team_label, arena_team_placement, arena_team_sort_key
+from .live_roles import live_role_model
 from .match_cache import get_match_cache
 from .positions import POSITION_LABELS, ROLE_ORDER, assign_team_positions, role_sort_key
-from .queues import ARAM_MAYHEM_QUEUE_ID, ARENA_QUEUE_IDS, ARENA_TEAM_SIZES, FLEX_QUEUE_ID, CLASH_QUEUE_IDS, RANKED_5S_QUEUE_ID
+from .queues import (
+    ARAM_MAYHEM_QUEUE_ID,
+    ARENA_QUEUE_IDS,
+    ARENA_TEAM_SIZES,
+    CLASH_QUEUE_IDS,
+    FLEX_QUEUE_ID,
+    RANKED_5S_QUEUE_ID,
+    RANKED_QUEUE_IDS,
+)
 from .rating import PlayerRating
 from .ranks import (
     APEX_TIERS,
@@ -896,6 +905,7 @@ def _positions_by_index(
     champion_ids: Sequence[str],
     *,
     use_reported_positions: bool,
+    role_counts: Mapping[int, Mapping[str, float]] | None = None,
 ) -> list[str]:
     """Assign a role to every participant, resolving each team as a unit."""
     tags = ddragon.champion_tags_by_internal_id()
@@ -928,11 +938,33 @@ def _positions_by_index(
             [champion_ids[index] for index in indices],
             tags,
             known,
+            role_counts=role_counts,
         )
         for index, role in zip(indices, assigned):
             positions[index] = role
 
     return positions
+
+
+def predict_ranked_lobby_positions(game: dict[str, Any]) -> tuple[str, ...]:
+    """Assign one role per teammate in a complete Ranked Solo/Duo or Flex lobby."""
+    participants = game.get("participants") or []
+    if game.get("gameQueueConfigId") not in RANKED_QUEUE_IDS or len(participants) != 10:
+        return ()
+    if any(sum(p.get("teamId") == team_id for p in participants) != 5 for team_id in TEAM_IDS):
+        return ()
+
+    catalog = ddragon.catalog()
+    champions = [
+        catalog.by_key(p.get("championId")) if catalog else None for p in participants
+    ]
+    names = [champion.internal_id if champion else "" for champion in champions]
+    return tuple(_positions_by_index(
+        participants,
+        names,
+        use_reported_positions=False,
+        role_counts=live_role_model.counts(),
+    ))
 
 
 def _resolve_concurrently(
@@ -1144,8 +1176,11 @@ def build_lobby_columns(
     highlight_puuids: Iterable[str] = (),
     show_rank_names: bool = False,
     show_mastery: bool = False,
+    predicted_positions: Sequence[str] = (),
 ) -> TeamColumns:
     """Columns for a live game from the Spectator API.
+
+    Keep the original ranked role prediction when switching display modes.
 
     Linked teammates and tracked accounts are bolded in every queue. Saved
     inferred partymates are bolded with 👥. Tracked accounts use ⭐ and linked
@@ -1197,9 +1232,11 @@ def build_lobby_columns(
         champion.internal_id if champion else f"Champion {p.get('championId')}"
         for champion, p in zip(champions, participants)
     ]
-    positions = _positions_by_index(
-        participants, champion_ids, use_reported_positions=False
-    )
+    positions = predicted_positions
+    if len(positions) != len(participants):
+        positions = _positions_by_index(
+            participants, champion_ids, use_reported_positions=False
+        )
 
     lookups = _resolve_concurrently(
         [p.get("puuid") for p in participants],

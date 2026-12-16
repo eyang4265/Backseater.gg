@@ -7,9 +7,57 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
-from .store import PlayerState
+from .daily_summary import announced_lp_changes
+from .queues import SOLO_QUEUE_ID
+from .store import (
+    PlayerState, league_state_transaction, load_accounts, load_tft_accounts,
+    load_tft_tracker_state, load_tracker_state, tft_state_transaction,
+)
 
 LOGGER = logging.getLogger(__name__)
+
+
+@tft_state_transaction()
+def tft_rank_history(puuid: str) -> list[dict] | None:
+    """Read one linked TFT identity's standings consistently across account relinks."""
+    account = next((a for a in load_tft_accounts().values() if a.puuid == puuid), None)
+    if account is None:
+        return None
+    state = load_tft_tracker_state().get(account.discord_id)
+    return state.history if state else []
+
+
+def _match_lp_changes(entries, puuid, match_ids, game_type) -> dict[str, int]:
+    """Prefer tracker evidence, including explicit gaps, then use journaled per-game deltas."""
+    missing = set(match_ids)
+    changes = {}
+    for entry in entries:
+        match_id = entry.get("m")
+        source = match_id or entry.get("s")
+        if source in missing:
+            missing.remove(source)
+            if match_id and type(entry.get("d")) is int:
+                changes[match_id] = entry["d"]
+    if missing:
+        changes.update(announced_lp_changes(game_type, puuid, missing))
+    return changes
+
+
+def solo_match_lp_changes(puuid: str, match_ids: list[str]) -> dict[str, int]:
+    """Look up Solo/Duo deltas for the selected player, including tracked teammates."""
+    with league_state_transaction():
+        account = next((a for a in load_accounts().values() if a.puuid == puuid), None)
+        states = load_tracker_state()
+        linked = states.get(account.discord_id) if account else None
+        teammate = states.get(f"teammate:{puuid}")
+        entries = [entry for state in (linked, teammate) if state
+                   for entry in state.history.get(SOLO_QUEUE_ID, [])]
+    return _match_lp_changes(entries, puuid, match_ids, "lol")
+
+
+def tft_match_lp_changes(puuid: str, match_ids: list[str]) -> dict[str, int]:
+    """Look up Ranked TFT deltas, including announcements that predate stored standings."""
+    return _match_lp_changes(tft_rank_history(puuid) or [], puuid, match_ids, "tft")
 
 
 @dataclass(frozen=True)

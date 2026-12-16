@@ -9,6 +9,7 @@ from bot_app.announcement_models import (
     TrackedPlayer, live_game_announcement_payload, live_game_announcement_from_payload,
     match_announcement_payload, match_announcement_from_payload,
 )
+from bot_app.ranks import RankSnapshot
 from bot_app.render import TeamColumns
 from bot_app.riot import RiotAPIError, TTLCache
 
@@ -99,11 +100,13 @@ class TopSummaryTests(unittest.IsolatedAsyncioTestCase):
                 'participants': match(True)['info']['participants']}
         with patch('bot_app.announce.ddragon.catalog', return_value=None), \
              patch('bot_app.announce.remember_game_partymates'), \
+             patch('bot_app.announce.fetch_rank', return_value=RankSnapshot('GOLD', 'II', 37)), \
              patch('bot_app.announce.streak_marker', return_value=' 🔥'):
             completed = announce.format_match(match(True, pentaKills=1), [player])
             live = announce.format_live_game(game, [player])
         self.assertIn('🖐️ 🔥', completed.text.splitlines()[1])
-        self.assertIn('🔥', live.text.splitlines()[1])
+        self.assertIn('🔥 |', live.text.splitlines()[1])
+        self.assertIn('Gold II (37 LP)', live.text.splitlines()[1])
         self.assertNotIn('🖐️', live.text)
         self.assertEqual(match_announcement_from_payload(match_announcement_payload(completed)), completed)
         self.assertEqual(live_game_announcement_from_payload(live_game_announcement_payload(live)), live)
