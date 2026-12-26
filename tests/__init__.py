@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import atexit
 import os
+import shutil
 import socket
 import tempfile
 from pathlib import Path
@@ -11,6 +13,17 @@ from pathlib import Path
 _matplotlib_cache = Path(tempfile.gettempdir()) / "vibecode-bot-matplotlib-tests"
 _matplotlib_cache.mkdir(parents=True, exist_ok=True)
 os.environ.setdefault("MPLCONFIGDIR", str(_matplotlib_cache))
+
+# Code that skips temporary_state() must still never touch real bot data.
+if "VIBECODE_DATA_DIR" not in os.environ:
+    os.environ["VIBECODE_DATA_DIR"] = tempfile.mkdtemp(prefix="backseater-tests-")
+    atexit.register(shutil.rmtree, os.environ["VIBECODE_DATA_DIR"], ignore_errors=True)
+
+# VIBECODE_DATA_DIR does not move json/, and reading state copies its old files into the
+# data folder. A live checkout has real accounts there, so turn that migration off.
+from bot_app import state_files  # noqa: E402  Reads VIBECODE_DATA_DIR when imported.
+
+state_files._LEGACY_RUNTIME_PATHS.clear()
 
 
 def _blocked_connect(self, address):

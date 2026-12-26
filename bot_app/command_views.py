@@ -7,28 +7,23 @@ from typing import Any
 
 import discord
 
-from .commands.champ import ChampionPositionView
-from .commands.buildstats import VIEW_KIND as CHAMPSTATS_VIEW_KIND, ChampStatsView
-from .commands.coachless import CoachlessView
-from .commands.matchups import VIEW_KIND as COUNTERSTATS_VIEW_KIND, CounterStatsView
+from .commands.champ_builds import VIEW_KIND as CHAMPSTATS_VIEW_KIND, ChampStatsView
+from .commands.matchup_report import VIEW_KIND as COUNTERSTATS_VIEW_KIND, CounterStatsView
 from .commands.trends import TrendsGameLengthView
+from .commands.winrate_groups import VIEW_KIND as GROUPS_VIEW_KIND, WinrateGroupsView
 from .champstats import ChampionStatsReport, ChoiceRecord
-from .opgg import ChampionStats
 from .daily_summary import RecapPaginator
 from .winrate_view import WinrateView
+from .post_records import post_expired
 from .store import load_embed_button_states
 
 LOGGER = logging.getLogger(__name__)
 
-
-def _champion_stats(payload: dict[str, Any]) -> ChampionStats:
-    """Restore serialized OP.GG stats while preserving tuple fields."""
-    return ChampionStats(
-        **{
-            field: tuple(value) if isinstance(value, list) else value
-            for field, value in payload.items()
-        }
-    )
+# Announcement kinds are left out: announce.py loads those when they are used.
+_COMMAND_VIEW_KINDS = (
+    "winrate", GROUPS_VIEW_KIND, "daily_recap", "trends",
+    CHAMPSTATS_VIEW_KIND, COUNTERSTATS_VIEW_KIND,
+)
 
 
 def _champstats_report(payload: dict[str, Any]) -> ChampionStatsReport:
@@ -41,38 +36,23 @@ def _champstats_report(payload: dict[str, Any]) -> ChampionStatsReport:
 
 
 def register_persistent_command_views(bot: Any) -> int:
-    """Restore persistent public command views after startup."""
+    """Restore the public command views of posts under 24 hours old after startup."""
     restored = 0
-    states = load_embed_button_states()
+    states = load_embed_button_states(_COMMAND_VIEW_KINDS)
     LOGGER.debug("Restoring persistent command views from %d stored states", len(states))
     for state in states:
+        if post_expired(state["message_id"]):
+            continue
         payload = state.get("payload", {})
         try:
             if state["kind"] == "winrate":
                 view = WinrateView(**payload)
+            elif state["kind"] == GROUPS_VIEW_KIND:
+                view = WinrateGroupsView(**payload)
             elif state["kind"] == "daily_recap":
                 view = RecapPaginator(
                     [discord.Embed.from_dict(embed) for embed in payload["embeds"]],
                     page=int(payload.get("page", 0)),
-                )
-            elif state["kind"] == "champ":
-                view = ChampionPositionView(
-                    str(payload["champion_name"]),
-                    str(payload["server"]),
-                    str(payload["internal_id"]),
-                    {
-                        position: _champion_stats(stats)
-                        for position, stats in payload["stats_by_position"].items()
-                    },
-                    payload.get("selected_position"),
-                )
-            elif state["kind"] == "coachless":
-                view = CoachlessView(
-                    str(payload["champion_name"]),
-                    int(payload["champion_id"]),
-                    str(payload["champion_slug"]),
-                    str(payload["role"]),
-                    str(payload.get("selected", "runes")),
                 )
             elif state["kind"] == "trends":
                 view = TrendsGameLengthView(
@@ -81,6 +61,8 @@ def register_persistent_command_views(bot: Any) -> int:
                         "game_lengths", (0, 25, 30, 35, 40)
                     )),
                     int(payload.get("selected", 0)),
+                    page=int(payload.get("page", 0)),
+                    pages=int(payload.get("pages", 1)),
                 )
             elif state["kind"] == CHAMPSTATS_VIEW_KIND:
                 view = ChampStatsView(
@@ -105,6 +87,7 @@ def register_persistent_command_views(bot: Any) -> int:
                     server=str(payload.get("server", "NA1")),
                     enemy_role=str(payload.get("enemy_role", "All Roles")),
                     page=int(payload.get("page", 0)),
+                    partial=bool(payload.get("partial", False)),
                 )
                 view.add_role_buttons()
             else:

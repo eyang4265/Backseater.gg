@@ -8,7 +8,7 @@ from zoneinfo import ZoneInfo
 
 from .config import DATA_DIR
 from .lolesports import EsportsUnavailable, fetch_worlds_year
-from .store import read_json, write_json
+from .store import read_cache_json, write_json
 from .worlds import fetch_series, parse_series
 
 LOGGER = logging.getLogger(__name__)
@@ -27,7 +27,7 @@ def fetch_stats_series(*, now=None):
                 and series.get("known_teams", True) and sum(series["score"]) > 0)
 
     with _LOCK:
-        saved = read_json(STATE_PATH, {})
+        saved = read_cache_json(STATE_PATH, {})
         valid = isinstance(saved, dict) and saved.get("schema") == 1 and saved.get("year") == year
         archive = saved.get("series", []) if valid else []
         refreshed = saved.get("refreshed", 0) if valid else 0

@@ -1,4 +1,4 @@
-"""Tests for the public ``/buildstats`` presentation controls."""
+"""Tests for the public ``/champ-builds`` presentation controls."""
 
 from __future__ import annotations
 
@@ -9,7 +9,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import discord
 
 from bot_app.champstats import ChampionStatsReport, ChoiceRecord
-from bot_app.commands.buildstats import ChampStatsCommands, ChampStatsView, _filtered, _load_report
+from bot_app.commands.champ_builds import ChampStatsCommands, ChampStatsView, _filtered, _load_report
 
 
 class ChampStatsFilterTests(unittest.TestCase):
@@ -111,9 +111,9 @@ class ChampStatsLoadingTests(unittest.TestCase):
         client.match_timeline.return_value = {"info": {"frames": []}}
 
         with (
-            patch("bot_app.commands.buildstats.MatchCache", return_value=cache),
-            patch("bot_app.commands.buildstats.get_client", return_value=client),
-            patch("bot_app.commands.buildstats.ddragon.item_metadata", return_value={}),
+            patch("bot_app.commands.champ_builds.get_match_cache", return_value=cache),
+            patch("bot_app.commands.champ_builds.get_client", return_value=client),
+            patch("bot_app.commands.champ_builds.ddragon.item_metadata", return_value={}),
         ):
             _load_report("player", "NA1", "Jinx", "Ranked Solo/Duo", role="ADC")
 
@@ -125,8 +125,8 @@ class ChampStatsLoadingTests(unittest.TestCase):
             report = ChampionStatsReport("Garen", "All Games", 0, 0, (), (), (), ())
             message = MagicMock(id=123)
             message.channel.get_partial_message.return_value.edit = AsyncMock()
-            with patch("bot_app.commands.buildstats._load_report", return_value=report), \
-                    patch("bot_app.commands.buildstats.remember_view_state", new_callable=AsyncMock) as remember:
+            with patch("bot_app.commands.champ_builds._load_report", return_value=report), \
+                    patch("bot_app.commands.champ_builds.remember_view_state", new_callable=AsyncMock) as remember:
                 await ChampStatsCommands(MagicMock())._finish_scan(
                     message, "me", "NA1", "Garen", "All Games", "All Roles",
                     None, False, "player", 1, True,
@@ -144,8 +144,8 @@ class ChampStatsLoadingTests(unittest.TestCase):
             message.channel.get_partial_message.return_value.edit = AsyncMock(
                 side_effect=discord.NotFound(MagicMock(status=404, reason="Not Found"), "Unknown Message")
             )
-            with patch("bot_app.commands.buildstats._load_report", return_value=report), \
-                    patch("bot_app.commands.buildstats.LOGGER") as logger:
+            with patch("bot_app.commands.champ_builds._load_report", return_value=report), \
+                    patch("bot_app.commands.champ_builds.LOGGER") as logger:
                 await ChampStatsCommands(MagicMock())._finish_scan(
                     message, "me", "NA1", "Garen", "All Games", "All Roles",
                     None, False, "player", 1, True,
@@ -178,9 +178,9 @@ class ChampStatsLoadingTests(unittest.TestCase):
         client.match_timeline.return_value = {"info": {"frames": []}}
 
         with (
-            patch("bot_app.commands.buildstats.MatchCache", return_value=cache),
-            patch("bot_app.commands.buildstats.get_client", return_value=client),
-            patch("bot_app.commands.buildstats.ddragon.item_metadata", return_value={}),
+            patch("bot_app.commands.champ_builds.get_match_cache", return_value=cache),
+            patch("bot_app.commands.champ_builds.get_client", return_value=client),
+            patch("bot_app.commands.champ_builds.ddragon.item_metadata", return_value={}),
         ):
             _load_report("player", "NA1", "Jinx", "All Games", role="ADC")
 

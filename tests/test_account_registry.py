@@ -56,7 +56,7 @@ class RegistryTests(unittest.TestCase):
             self.assertEqual(load_live_game_state(), {})
 
     def test_none_discord_id_keys_a_synthetic_sentinel(self) -> None:
-        """An unlinked /add keys under 000…1 and re-adds replace it in place."""
+        """An unlinked /account add keys under 000…1 and re-adds replace it in place."""
         with (
             temporary_state(),
             patch("bot_app.account_registry.get_client", return_value=self._client()),
@@ -100,8 +100,8 @@ class RegistryTests(unittest.TestCase):
             with self.assertRaises(DuplicateAccountError):
                 track_account("1", "Player", "NA1", "NA1")
 
-    def test_owner_reassign_purges_previous_live_state(self) -> None:
-        """Verify that owner reassign purges previous live state."""
+    def test_owner_reassign_moves_live_state_with_the_account(self) -> None:
+        """The game being played stays known, so it is not announced twice."""
         with (
             temporary_state(),
             patch("bot_app.account_registry.get_client", return_value=self._client()),
@@ -110,7 +110,7 @@ class RegistryTests(unittest.TestCase):
             save_accounts({"2": Account("2", "p1", "NA1", "Other#NA1")})
             save_live_game_state({"2": "NA1:old"})
             track_account("1", "Player", "NA1", "NA1", allow_reassign=True)
-            self.assertEqual(load_live_game_state(), {})
+            self.assertEqual(load_live_game_state(), {"1": "NA1:old"})
 
     def test_duplicate_exception_preserves_its_message_in_args(self) -> None:
         """Verify that duplicate exception preserves its message in args."""

@@ -13,8 +13,9 @@ from discord.ext import commands, tasks
 
 from bot_app import ddragon
 from bot_app.commands import register_all
+from bot_app.commands.account_switch import register_account_switch
+from bot_app.commands.help_menu import register_help_view
 from bot_app.commands.shared import (
-    command_option_fields,
     log_command,
     log_command_completion,
     log_command_error,
@@ -31,13 +32,17 @@ from bot_app.worlds_schedule import poll_worlds_schedule
 from bot_app.worlds_schedule_posts import poll_worlds_schedule_posts
 from bot_app.worlds_polling import schedule_aware
 from bot_app.worlds_routing import remove_worlds_channel
+from bot_app.request_priority import background_requests
 from bot_app.runtime import configure_bot
 from bot_app.singleton import acquire_singleton_lock
+from bot_app.store import StateFileError, migrate_accounts
 from bot_app.render import make_embed
+from bot_app.riot import RiotUnavailableError
 from bot_app.guild_routing import unset_guild_channel
 from bot_app.channel_preferences import clear_server_preferences
 from bot_app.announce import register_persistent_embed_views
 from bot_app.command_views import register_persistent_command_views
+from bot_app.post_records import answer_expired_click, clear_expired_posts
 from bot_app.worlds_stats_views import register_worlds_stats_views
 from bot_app.tracker import (
     poll_and_announce,
@@ -58,13 +63,19 @@ def mention_reply_content(latency_seconds: float) -> str:
 
 
 async def handle_application_command_error(ctx, error: Exception) -> bool:
-    """Render expected permission failures; return whether it was handled."""
-    if not isinstance(error, commands.MissingPermissions):
+    """Render expected permission and Riot lookup failures; return whether it was handled."""
+    original = getattr(error, "original", error)
+    if isinstance(original, RiotUnavailableError):
+        LOGGER.info("Lookup stopped: Riot is unavailable (HTTP %s)", original.status_code)
+        await ctx.respond(embed=make_embed(str(original)))
+        return True
+    if isinstance(error, commands.MissingPermissions):
+        text = "You need the Manage Server permission to use this command."
+    elif isinstance(error, commands.NotOwner):
+        text = "Only the bot owner can use this command."
+    else:
         return False
-    await ctx.respond(
-        embed=make_embed("You need the Manage Server permission to use this command."),
-        ephemeral=True,
-    )
+    await ctx.respond(embed=make_embed(text), ephemeral=True)
     return True
 
 
@@ -114,6 +125,7 @@ async def sync_and_restore_views(
         return
     try:
         restored = (register_persistent_embed_views(bot) + register_persistent_command_views(bot)
+                    + register_account_switch(bot) + register_help_view(bot)
                     + register_worlds_stats_views(bot))
     except Exception as error:
         LOGGER.exception(
@@ -137,11 +149,12 @@ def build_bot(settings: Settings) -> discord.Bot:
     bot = discord.Bot(intents=intents, owner_id=settings.discord_owner_id)
     configure_bot(bot)
     register_all(bot)
+    bot.add_listener(answer_expired_click, "on_interaction")
 
     @bot.before_invoke
     async def log_every_command(ctx) -> None:
         """Log every parsed slash command through the shared diagnostics path."""
-        log_command(ctx, **command_option_fields(ctx))
+        log_command(ctx)
 
     @bot.after_invoke
     async def log_every_command_completion(ctx) -> None:
@@ -159,13 +172,14 @@ def make_poller(
     initial_delay_seconds: float = 0,
     notifier: OwnerErrorNotifier | None = None,
 ) -> tasks.Loop[None]:
-    """A started-on-ready task loop for one poller coroutine."""
+    """A started-on-ready task loop for one poller, at background priority."""
 
     @tasks.loop(seconds=interval_seconds)
     async def loop() -> None:
         """Run the recurring background operation."""
         try:
-            await poll(bot)
+            with background_requests():
+                await poll(bot)
         except Exception as error:
             LOGGER.exception("%s failed", poll.__name__)
             if notifier is not None:
@@ -192,6 +206,7 @@ def main() -> None:
         logging.getLogger(noisy_logger).setLevel(logging.INFO)
     install_rate_limit_debug_logging()
     acquire_singleton_lock()
+    get_match_cache()  # Refuses to start when the match database files are wrong.
     LOGGER.info(
         "Starting bot | poll interval=%ss | log level=%s | match cache=%s",
         settings.poll_interval_seconds,
@@ -201,7 +216,7 @@ def main() -> None:
     )
 
     LOGGER.info(
-        "Daily recaps scheduled at 04:00 America/Los_Angeles (04:00-to-04:00 gaming day)",
+        "Daily recaps scheduled from 04:00 America/Los_Angeles, once nobody is mid-session",
         extra={"category": "STARTUP"},
     )
 
@@ -214,6 +229,13 @@ def main() -> None:
             extra={"category": "STARTUP"},
         )
 
+    try:
+        if migrate_accounts():
+            LOGGER.info("Saved owners and mains for League accounts", extra={"category": "STARTUP"})
+    except (OSError, StateFileError):
+        # Both formats load, so tracking continues with the untouched file.
+        LOGGER.exception("Could not update the account list format")
+
     bot = build_bot(settings)
     notifier = OwnerErrorNotifier(
         bot,
@@ -222,6 +244,12 @@ def main() -> None:
     )
     LOGGER.info("Worlds automatic announcements disabled", extra={"category": "STARTUP"})
     connect_state = ConnectState()
+    match_poller = make_poller(
+        bot,
+        poll_and_announce,
+        interval_seconds=settings.poll_interval_seconds,
+        notifier=notifier,
+    )
     pollers = [
         make_poller(
             bot,
@@ -229,12 +257,8 @@ def main() -> None:
             interval_seconds=60,
             notifier=notifier,
         ),
-        make_poller(
-            bot,
-            poll_and_announce,
-            interval_seconds=settings.poll_interval_seconds,
-            notifier=notifier,
-        ),
+        match_poller,
+        make_poller(bot, clear_expired_posts, interval_seconds=3600, notifier=notifier),
         make_poller(
             bot,
             poll_live_games_and_announce,
@@ -271,18 +295,20 @@ def main() -> None:
             extra={"category": "STARTUP"},
         )
 
-        if not pollers[1].is_running():
+        if not match_poller.is_running():
             await asyncio.to_thread(ddragon.recent_patch_prefixes, 6)
-            updated, failed = await asyncio.to_thread(update_all_rank_snapshots)
+            with background_requests():
+                updated, failed = await asyncio.to_thread(update_all_rank_snapshots)
             LOGGER.info(
-                "Rank snapshots updated: %d | failed: %d",
+                "League ranks fetched: %d | failed: %d",
                 updated,
                 failed,
                 extra={"category": "STARTUP"},
             )
-            tft_seeded, tft_failed = await asyncio.to_thread(
-                update_all_tft_rank_snapshots
-            )
+            with background_requests():
+                tft_seeded, tft_failed = await asyncio.to_thread(
+                    update_all_tft_rank_snapshots
+                )
             LOGGER.info(
                 "TFT rank baselines seeded: %d | failed: %d",
                 tft_seeded,

@@ -10,7 +10,7 @@ from bot_app.tft_account_registry import (
     update_tft_from_league,
 )
 from bot_app.account_registry import RegistryError
-from bot_app.commands.add import _PartialRegistrationError, _track_both_accounts
+from bot_app.account_types import PartialRegistrationError, track_both_accounts
 from tests.support import temporary_state
 
 
@@ -65,7 +65,7 @@ class TftAccountRegistryTests(unittest.TestCase):
         ):
             result = update_tft_from_league("1", max_accounts=12)
 
-        self.assertEqual(result, (league, tft))
+        self.assertEqual(result[:2], (league, tft))
         client.riot_id.assert_called_once_with("league-puuid", "EUW1", refresh=True)
         track_tft.assert_called_once_with(
             "1",
@@ -88,40 +88,40 @@ class TftAccountRegistryTests(unittest.TestCase):
         league = Mock(puuid="league-puuid", discord_id="1")
         tft = Mock(puuid="tft-puuid")
         with (
-            patch("bot_app.commands.add.track_account", return_value=league) as add_league,
-            patch("bot_app.commands.add.track_tft_account", return_value=tft) as add_tft,
+            patch("bot_app.account_types.track_account", return_value=league) as add_league,
+            patch("bot_app.account_types.track_tft_account", return_value=tft) as add_tft,
         ):
-            result = _track_both_accounts("1", "Player", "TAG", 25)
-        self.assertEqual(result, (league, tft))
+            result = track_both_accounts("1", "Player", "TAG", 25)
+        self.assertEqual(result[:2], (league, tft))
         self.assertNotEqual(result[0].puuid, result[1].puuid)
         self.assertEqual(add_league.call_args.args[:3], ("1", "Player", "TAG"))
         # The TFT half is keyed under whatever id track_account actually
-        # settled, so an unlinked /add pairs both identities under one
+        # settled, so an unlinked /account add pairs both identities under one
         # synthetic sentinel rather than the raw (possibly None) input.
         self.assertEqual(add_tft.call_args.args[:3], ("1", "Player", "TAG"))
 
     def test_add_pairs_tft_under_the_settled_unlinked_key(self) -> None:
         league = Mock(puuid="league-puuid", discord_id="000000000000000002")
         with (
-            patch("bot_app.commands.add.track_account", return_value=league),
+            patch("bot_app.account_types.track_account", return_value=league),
             patch(
-                "bot_app.commands.add.track_tft_account", return_value=Mock()
+                "bot_app.account_types.track_tft_account", return_value=Mock()
             ) as add_tft,
         ):
-            _track_both_accounts(None, "Player", "TAG", 25)
+            track_both_accounts(None, "Player", "TAG", 25)
         self.assertEqual(add_tft.call_args.args[0], "000000000000000002")
 
     def test_add_reports_when_only_league_succeeds(self) -> None:
         league = Mock(riot_id="League#TAG")
         with (
-            patch("bot_app.commands.add.track_account", return_value=league),
+            patch("bot_app.account_types.track_account", return_value=league),
             patch(
-                "bot_app.commands.add.track_tft_account",
+                "bot_app.account_types.track_tft_account",
                 side_effect=RegistryError("TFT failed"),
             ),
-            self.assertRaises(_PartialRegistrationError) as raised,
+            self.assertRaises(PartialRegistrationError) as raised,
         ):
-            _track_both_accounts("1", "Player", "TAG", 25)
+            track_both_accounts("1", "Player", "TAG", 25)
         self.assertIs(raised.exception.league_account, league)
         self.assertEqual(str(raised.exception), "TFT failed")
 

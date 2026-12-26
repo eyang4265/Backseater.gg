@@ -22,7 +22,7 @@ class GameDetailsTests(unittest.TestCase):
     def test_saved_sweep_recovers_both_games_without_network(self):
         self.series.update(score=[0, 2], state="completed")
         self.series["games"].append({"id": "124", "number": 2})
-        with patch("bot_app.lolesports.requests.get") as get:
+        with patch("bot_app.lolesports._session.get") as get:
             for game in self.series["games"]:
                 self.assertEqual(details.load_game_details(self.series, game)["winner"], "b")
             get.assert_not_called()
@@ -48,6 +48,6 @@ class GameDetailsTests(unittest.TestCase):
         saved = {"series_id": self.series["id"], "game_id": self.game["id"],
                  "game_number": 1, "teams": ["b", "a"], "winner": "b"}
         write_json(details.CACHE_DIR / (self.game["id"] + ".json"), saved)
-        with patch("bot_app.lolesports.requests.get") as get:
+        with patch("bot_app.lolesports._session.get") as get:
             self.assertEqual(details.load_game_details(self.series, self.game), saved)
             get.assert_not_called()

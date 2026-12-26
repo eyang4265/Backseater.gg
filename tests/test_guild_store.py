@@ -10,7 +10,7 @@ from tests.support import temporary_state
 
 class GuildStoreTests(unittest.TestCase):
     def test_concurrent_setchannel_calls_keep_both_routes(self) -> None:
-        """Verify that concurrent setchannel calls keep both routes."""
+        """Verify that concurrent set_channel calls keep both routes."""
         with temporary_state():
             barrier = threading.Barrier(2)
 

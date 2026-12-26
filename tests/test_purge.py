@@ -1,4 +1,4 @@
-"""Owner-only bot-message purge command."""
+"""Owner-only bot-message purge subcommand."""
 
 import asyncio
 import unittest
@@ -8,7 +8,7 @@ import discord
 
 from bot_app.commands import register_all
 from bot_app.commands.command_directory import is_owner_only, public_commands
-from bot_app.commands.purge import PurgeCommands
+from bot_app.commands.owner import OwnerCommand
 
 
 class _HistoryChannel:
@@ -30,13 +30,14 @@ class PurgeTests(unittest.TestCase):
             asyncio.set_event_loop(loop)
             bot = discord.Bot()
             register_all(bot)
-            command = next(
+            group = next(
                 item
                 for item in bot.pending_application_commands
-                if item.qualified_name == "purge"
+                if item.qualified_name == "owner"
             )
+            self.assertNotIn(group, public_commands(bot, tft=False))
+            command = next(item for item in group.subcommands if item.name == "purge")
             self.assertTrue(is_owner_only(command))
-            self.assertNotIn(command, public_commands(bot, tft=False))
             self.assertEqual([option.name for option in command.options], ["number"])
             option = command.options[0]
             self.assertTrue(option.required)
@@ -61,9 +62,9 @@ class PurgeTests(unittest.TestCase):
             ctx = Mock(channel=channel, author=Mock(id=99), guild=Mock(id=1))
             ctx.defer = AsyncMock()
             ctx.edit = AsyncMock()
-            cog = PurgeCommands(Mock(user=Mock(id=bot_id)))
+            cog = OwnerCommand(Mock(user=Mock(id=bot_id)))
 
-            await PurgeCommands.purge.callback(cog, ctx, 2)
+            await OwnerCommand.purge.callback(cog, ctx, 2)
 
             ctx.defer.assert_awaited_once_with(ephemeral=True)
             messages[0].delete.assert_awaited_once()
@@ -91,9 +92,9 @@ class PurgeTests(unittest.TestCase):
             )
             ctx.defer = AsyncMock()
             ctx.edit = AsyncMock()
-            cog = PurgeCommands(Mock(user=Mock(id=10)))
+            cog = OwnerCommand(Mock(user=Mock(id=10)))
 
-            await PurgeCommands.purge.callback(cog, ctx, 3)
+            await OwnerCommand.purge.callback(cog, ctx, 3)
 
             ctx.edit.assert_awaited_once_with(
                 content="Deleted 1 bot message(s); only 1 were found."

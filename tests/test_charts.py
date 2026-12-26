@@ -14,7 +14,7 @@ from bot_app.charts import (
     _lane_weights,
     _lp_point_labels,
     build_laning_comparison_chart,
-    build_lp_chart,
+    render_lp_chart,
     jungle_checkpoint_minutes,
     jungle_heatmap_density_points,
     jungle_heatmap_takedowns,
@@ -28,6 +28,22 @@ from bot_app.charts import (
     jungle_position_samples,
 )
 
+from tests.support import patch_all
+
+
+class ChartBackendTests(unittest.TestCase):
+    def test_missing_matplotlib_returns_none(self) -> None:
+        checkpoints = [(5, {"you": {"Gold": 2000, "XP": 1800}, "opponent": {"Gold": 1700, "XP": 1600}})]
+        cases = (
+            (render_lp_chart, [{"t": 1, "v": 100}]),
+            (build_laning_comparison_chart, checkpoints),
+            (_build_damage_chart, _damage_match()),
+        )
+        with patch_all("MATPLOTLIB_AVAILABLE", ("chart_style", "charts_jungle", "charts_lp", "charts"), False):
+            for render, data in cases:
+                with self.subTest(renderer=render.__name__):
+                    self.assertIsNone(render(data))
+
 
 class LpChartTests(unittest.TestCase):
     def test_points_use_compact_rank_and_lp_labels(self) -> None:
@@ -35,19 +51,8 @@ class LpChartTests(unittest.TestCase):
         self.assertEqual(("G 1", "29LP"), _lp_point_labels(1529))
         self.assertEqual(("P 4", "0LP"), _lp_point_labels(1600))
 
-    def test_missing_matplotlib_returns_none(self) -> None:
-        """Verify that missing matplotlib returns none."""
-        with patch("bot_app.charts.MATPLOTLIB_AVAILABLE", False):
-            self.assertIsNone(build_lp_chart([{"t": 1, "v": 100}], days=30))
-
 
 class LaningComparisonChartTests(unittest.TestCase):
-    def test_missing_matplotlib_returns_none(self) -> None:
-        """Verify that missing matplotlib returns none."""
-        checkpoints = [(5, {"you": {"Gold": 2000, "XP": 1800}, "opponent": {"Gold": 1700, "XP": 1600}})]
-        with patch("bot_app.charts.MATPLOTLIB_AVAILABLE", False):
-            self.assertIsNone(build_laning_comparison_chart(checkpoints))
-
     def test_empty_checkpoints_returns_none(self) -> None:
         """Verify that an empty checkpoint list returns none rather than an empty chart."""
         self.assertIsNone(build_laning_comparison_chart([]))
@@ -499,26 +504,23 @@ class JungleInvolvementTests(unittest.TestCase):
         self.assertEqual(0, involvement["Bottom"]["kills"])
 
 
-class DamageChartTests(unittest.TestCase):
-    def _match(self) -> dict:
-        return {
-            "info": {
-                "participants": [
-                    {"participantId": 1, "teamId": 100, "puuid": "a",
-                     "championName": "Senna", "totalDamageDealtToChampions": 6022},
-                    {"participantId": 2, "teamId": 200, "puuid": "b",
-                     "championName": "Senna", "totalDamageDealtToChampions": 13349},
-                    {"participantId": 3, "teamId": 100, "puuid": "c",
-                     "championName": "Zoe", "totalDamageDealtToChampions": 25178},
-                ]
-            }
+def _damage_match() -> dict:
+    return {
+        "info": {
+            "participants": [
+                {"participantId": 1, "teamId": 100, "puuid": "a",
+                 "championName": "Senna", "totalDamageDealtToChampions": 6022},
+                {"participantId": 2, "teamId": 200, "puuid": "b",
+                 "championName": "Senna", "totalDamageDealtToChampions": 13349},
+                {"participantId": 3, "teamId": 100, "puuid": "c",
+                 "championName": "Zoe", "totalDamageDealtToChampions": 25178},
+            ]
         }
+    }
 
-    def test_missing_matplotlib_returns_none(self) -> None:
-        """Verify that missing matplotlib returns none."""
-        with patch("bot_app.charts.MATPLOTLIB_AVAILABLE", False):
-            self.assertIsNone(_build_damage_chart(self._match()))
 
+
+class DamageChartTests(unittest.TestCase):
     def test_duplicate_champion_names_get_their_own_bar(self) -> None:
         """Two players on the same champion must not collapse onto one row."""
         import bot_app.charts as charts
@@ -532,9 +534,9 @@ class DamageChartTests(unittest.TestCase):
             return figure, axes
 
         with patch.object(charts.plt, "subplots", side_effect=capture), patch(
-            "bot_app.charts.ddragon.catalog", return_value=None
+            "bot_app.chart_style.ddragon.catalog", return_value=None
         ):
-            result = _build_damage_chart(self._match())
+            result = _build_damage_chart(_damage_match())
 
         self.assertIsNotNone(result)
         axes = seen[0]
@@ -553,7 +555,7 @@ class DamageChartTests(unittest.TestCase):
         import bot_app.charts as charts
         from bot_app.arena_teams import ARENA_TEAM_COLORS
 
-        match = self._match()
+        match = _damage_match()
         match["info"]["queueId"] = 1740
         match["info"]["participants"][0]["playerSubteamId"] = 3
         match["info"]["participants"][1]["playerSubteamId"] = 7
@@ -567,7 +569,7 @@ class DamageChartTests(unittest.TestCase):
             return figure, axes
 
         with patch.object(charts.plt, "subplots", side_effect=capture), patch(
-            "bot_app.charts.ddragon.catalog", return_value=None
+            "bot_app.chart_style.ddragon.catalog", return_value=None
         ):
             self.assertIsNotNone(
                 _build_damage_chart(
@@ -595,11 +597,13 @@ class DamageChartTests(unittest.TestCase):
         self.assertEqual([0.0, 0.0, 1.8], sorted(bar.get_linewidth() for bar in axes.patches[:3]))
 
     def test_arena_palette_matches_team_marker_colors(self) -> None:
-        """Arena charts retain distinct blue/red/green/yellow/purple/white teams."""
-        from bot_app.arena_teams import ARENA_TEAM_COLORS
+        """Each placement pairs its heading circle with the nearest chart color."""
+        from bot_app.arena_teams import ARENA_TEAM_COLORS, ARENA_TEAM_STYLES, arena_team_label
 
-        self.assertEqual(
-            ARENA_TEAM_COLORS[:6],
-            ("#0072B2", "#D55E00", "#009E73", "#F0E442", "#CC79A7", "#FFFFFF"),
-        )
+        self.assertEqual(ARENA_TEAM_STYLES, (
+            ("🔵", "#0072B2"), ("🟠", "#D55E00"), ("🟢", "#009E73"), ("🟡", "#F0E442"),
+            ("🟣", "#B78CE6"), ("⚪", "#FFFFFF"), ("🟤", "#8C564B"), ("🔴", "#C1121F"),
+        ))
+        for place, (marker, _color) in enumerate(ARENA_TEAM_STYLES, start=1):
+            self.assertTrue(arena_team_label(place, place).startswith(f"{marker} {place}"))
         self.assertEqual(len(set(ARENA_TEAM_COLORS)), len(ARENA_TEAM_COLORS))

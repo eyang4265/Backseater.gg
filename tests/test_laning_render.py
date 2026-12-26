@@ -1,9 +1,9 @@
-"""Tests for the /laning command's shared render module."""
+"""Tests for the /lane-compare command's shared render module."""
 
 import unittest
 from unittest.mock import AsyncMock, MagicMock, patch
 
-from bot_app.commands.match.laning import LaningView
+from bot_app.commands.match.lane_compare import LaningView
 from bot_app.laning_render import build_laning_embed, laning_pages
 
 
@@ -71,7 +71,7 @@ class BuildLaningEmbedTests(unittest.IsolatedAsyncioTestCase):
             interaction.response.defer.assert_awaited_once()
             return MagicMock(), None
 
-        with patch("bot_app.commands.match.laning.build_laning_embed", side_effect=render):
+        with patch("bot_app.commands.match.lane_compare.build_laning_embed", side_effect=render):
             await view._move(interaction, 1)
         self.assertEqual(view.page, 1)
         interaction.edit_original_response.assert_awaited_once()

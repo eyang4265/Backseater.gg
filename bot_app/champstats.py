@@ -11,9 +11,11 @@ from collections import defaultdict
 from dataclasses import dataclass
 from typing import Any, Mapping
 
-from .ddragon import ItemMetadata, rune_name
+from .item_rules import KNOWN_BOOT_IDS, is_boot_item, is_completed_item, last_held_boot
+from .ddragon import ItemMetadata, champion_key, rune_name
 from .config import DATA_DIR
-from .queues import FLEX_QUEUE_ID, RANKED_QUEUE_IDS, SOLO_QUEUE_ID
+from .history import player_result
+from .queues import FLEX_QUEUE_ID, RANKED_QUEUE_IDS, SOLO_QUEUE_ID, queue_ids_named
 
 LOGGER = logging.getLogger(__name__)
 _BOOTS_LOG_PATH = DATA_DIR / "boots.log"
@@ -25,6 +27,11 @@ RANKED = "Ranked"
 RANKED_SOLO_DUO = "Ranked Solo/Duo"
 RANKED_FLEX = "Ranked Flex"
 QUEUE_SCOPES = (ALL_GAMES, RANKED, RANKED_SOLO_DUO, RANKED_FLEX)
+NORMAL_DRAFT = "Normal (Draft)"
+ARAM = "ARAM"
+ARENA = "Arena"
+# /winrate also covers modes that the champion statistics leave out.
+WINRATE_SCOPES = (*QUEUE_SCOPES, NORMAL_DRAFT, ARAM, ARENA)
 ALL_ROLES = "All Roles"
 ROLE_VALUES = (ALL_ROLES, "Top", "Jungle", "Mid", "ADC", "Support")
 ROLE_POSITION_IDS = {
@@ -34,15 +41,6 @@ ROLE_POSITION_IDS = {
     "ADC": frozenset({"BOTTOM", "BOT", "ADC"}),
     "Support": frozenset({"UTILITY", "SUPPORT"}),
 }
-
-# Data Dragon normally supplies the ``Boots`` tag. Keep the common IDs as a
-# fallback because historical matches must remain classifiable during a CDN
-# outage or when an older item catalog is incomplete.
-KNOWN_BOOT_IDS = frozenset({
-    1001, 3005, 3006, 3008, 3009, 3010, 3013, 3020, 3047, 3111, 3117, 3158,
-    3168, 3170, 3171, 3172, 3173, 3174, 3175, 3176,
-})
-
 
 @dataclass(frozen=True)
 class ChoiceRecord:
@@ -79,6 +77,7 @@ class ChampionStatsReport:
     patches: tuple[str, ...] = ()
     since_patch: bool = False
     earliest_match_timestamp: int | None = None
+    partial: bool = False  # Whether some of the player's games could not be loaded.
 
     @property
     def losses(self) -> int:
@@ -99,7 +98,14 @@ def queue_ids_for_scope(scope: str) -> frozenset[int] | None:
         return frozenset({SOLO_QUEUE_ID})
     if scope == RANKED_FLEX:
         return frozenset({FLEX_QUEUE_ID})
+    if scope in (NORMAL_DRAFT, ARAM, ARENA):
+        return queue_ids_named(scope)
     raise ValueError(f"Unknown queue scope: {scope}")
+
+
+def winrate_queue_ids(queue: str) -> frozenset[int] | None:
+    """The queues of a ``WINRATE_SCOPES`` choice, or of a mode name saved with an older post."""
+    return queue_ids_for_scope(queue) if queue in WINRATE_SCOPES else queue_ids_named(queue)
 
 
 def positions_for_role(role: str) -> frozenset[str] | None:
@@ -210,96 +216,6 @@ def _record_no_boot_game(info: Mapping[str, Any], participant: Mapping[str, Any]
             LOGGER.warning("Could not write no-boot record to %s: %s", _BOOTS_LOG_PATH, error)
 
 
-def _is_boot_item(identifier: int, item: ItemMetadata | None) -> bool:
-    """Classify a completed boot even when historical tags are incomplete.
-
-    Data Dragon's ``Boots`` tag is authoritative when present, but older or
-    partially cached catalogs have omitted that tag for named boot upgrades.
-    The name check is deliberately limited to the vocabulary used by League's
-    boot items so ordinary items such as Manamune are not misclassified.
-    """
-    if identifier in KNOWN_BOOT_IDS:
-        return True
-    if item is None:
-        return False
-    tags = {tag.casefold() for tag in item.tags}
-    if "boots" in tags or "boot" in tags:
-        return True
-    name = item.name.casefold()
-    return any(word in name for word in ("boots", "shoes", "greaves", "treads"))
-
-
-def _is_completed_item(item: ItemMetadata | None) -> bool:
-    """Classify a non-boot final item across Data Dragon catalog revisions.
-
-    Current Data Dragon normally marks legendary items with depth 3. Some
-    patch catalogs have supplied a different depth (or omitted it) while
-    still retaining the item's component list. The ``into`` list prevents
-    that fallback from promoting an intermediate component into a final
-    item: an item with an upgrade path is not a completed item.
-    """
-    if item is None:
-        return False
-    if item.depth == 3 or (item.depth is not None and item.depth > 3):
-        return True
-    return bool(item.from_ids) and not item.into_ids and item.depth != 1
-
-
-def _last_timeline_boot(
-    timeline: Mapping[str, Any] | None,
-    participant_id: Any,
-    metadata: Mapping[int, ItemMetadata] | None = None,
-) -> tuple[int, str] | None:
-    """Return the latest still-held boot purchase for one participant."""
-    if not timeline or participant_id is None:
-        return None
-    try:
-        wanted_id = int(participant_id)
-    except (TypeError, ValueError):
-        return None
-    active: dict[int, tuple[int, str]] = {}
-    for frame in (timeline.get("info", {}).get("frames", []) or []):
-        for event in (frame.get("events", []) or []):
-            try:
-                if int(event.get("participantId")) != wanted_id:
-                    continue
-            except (TypeError, ValueError):
-                continue
-            event_type = event.get("type")
-            item_id = event.get("itemId")
-            try:
-                identifier = int(item_id)
-            except (TypeError, ValueError):
-                identifier = 0
-            is_boot = _is_boot_item(identifier, (metadata or {}).get(identifier))
-            if event_type == "ITEM_PURCHASED" and is_boot:
-                active[identifier] = (int(event.get("timestamp", 0)), str(identifier))
-            elif event_type == "ITEM_SOLD":
-                active.pop(identifier, None)
-            elif event_type == "ITEM_DESTROYED":
-                # In the 2026 bot-lane role quest, Riot removes the boots
-                # from the normal six-slot inventory and places them in the
-                # dedicated role-quest slot. The timeline reports that move
-                # as ITEM_DESTROYED, so preserve the purchase for ADC stats.
-                if not is_boot:
-                    active.pop(identifier, None)
-            elif event_type == "ITEM_UNDO":
-                for key in (event.get("beforeId"), event.get("itemId")):
-                    try:
-                        active.pop(int(key), None)
-                    except (TypeError, ValueError):
-                        pass
-                try:
-                    after_id = int(event.get("afterId"))
-                except (TypeError, ValueError):
-                    after_id = 0
-                if _is_boot_item(after_id, (metadata or {}).get(after_id)):
-                    active[after_id] = (int(event.get("timestamp", 0)), str(after_id))
-    if not active:
-        return None
-    return max(active.values(), key=lambda row: row[0])
-
-
 def aggregate(
     payloads: list[dict[str, Any]],
     puuid: str,
@@ -328,7 +244,7 @@ def aggregate(
     )
     allowed_queues = queue_ids_for_scope(queue_scope)
     allowed_positions = positions_for_role(role)
-    champion_key = champion.casefold()
+    wanted = champion_key(champion)
     metadata = item_metadata or {}
     keystones: dict[int, list[Any]] = {}
     runes: dict[int, list[Any]] = {}
@@ -365,7 +281,7 @@ def aggregate(
             (row for row in participants if isinstance(row, dict) and row.get("puuid") == puuid),
             None,
         )
-        if participant is None or str(participant.get("championName", "")).casefold() != champion_key:
+        if participant is None or champion_key(participant.get("championName")) != wanted:
             continue
         if allowed_positions is not None:
             position = str(
@@ -375,7 +291,9 @@ def aggregate(
             ).upper()
             if position not in allowed_positions:
                 continue
-        if participant.get("gameEndedInEarlySurrender"):
+        # The length filter above already drops every remake.
+        win = player_result(info, participant)
+        if win is None:
             continue
         if match_id:
             seen_matches.add(match_id)
@@ -387,7 +305,6 @@ def aggregate(
             match_timestamp = 0
         if match_timestamp and (earliest_match_timestamp is None or match_timestamp < earliest_match_timestamp):
             earliest_match_timestamp = match_timestamp
-        win = bool(participant.get("win"))
         games += 1
         wins += int(win)
         seen_keystones: set[int] = set()
@@ -441,11 +358,11 @@ def aggregate(
             tags = set(item.tags) if item else set()
             if "Trinket" in tags or "Consumable" in tags:
                 continue
-            is_boot = _is_boot_item(identifier, item)
+            is_boot = is_boot_item(identifier, item)
             if is_boot:
                 bucket = boots
                 seen = seen_boots
-            elif not _is_completed_item(item):
+            elif not is_completed_item(item):
                 continue
             else:
                 bucket = items
@@ -457,12 +374,12 @@ def aggregate(
 
         position = str(participant.get("teamPosition") or participant.get("individualPosition") or "").upper()
         has_final_boot = any(
-            _is_boot_item(identifier, metadata.get(identifier)) for identifier in final_item_ids
+            is_boot_item(identifier, metadata.get(identifier)) for identifier in final_item_ids
         )
         timeline = timelines.get(match_id) if timelines and match_id else None
         recovered = None
         if position in {"BOTTOM", "BOT", "ADC"} and not has_final_boot:
-            recovered = _last_timeline_boot(
+            recovered = last_held_boot(
                 timeline, participant.get("participantId"), metadata
             )
             if recovered:

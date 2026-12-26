@@ -5,12 +5,12 @@ from __future__ import annotations
 import asyncio
 import unittest
 from dataclasses import asdict
-from unittest.mock import Mock, patch
+from unittest.mock import ANY, Mock, patch
 
 from bot_app.champstats import ChampionStatsReport, ChoiceRecord
 from bot_app.command_views import register_persistent_command_views
-from bot_app.commands.buildstats import ChampStatsView
-from bot_app.commands.matchups import CounterStatsView
+from bot_app.commands.champ_builds import ChampStatsView
+from bot_app.commands.matchup_report import CounterStatsView
 
 
 class PersistentStatsViewTests(unittest.TestCase):
@@ -86,10 +86,10 @@ class PersistentStatsViewTests(unittest.TestCase):
                 server="NA1",
             )
             with patch(
-                "bot_app.commands.matchups._load_payloads", return_value=[{"info": {}}]
+                "bot_app.commands.matchup_report._load_payloads", return_value=[{"info": {}}]
             ) as load:
                 await view._ensure_loaded()
-            load.assert_called_once_with("player", "NA1", scan_riot=False)
+            load.assert_called_once_with("player", "NA1", scan_riot=False, status=ANY)
             return view
 
         view = asyncio.run(exercise())

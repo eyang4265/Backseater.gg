@@ -26,6 +26,6 @@ def get_bot() -> "discord.Bot | None":
     """The registered client, or None before ``configure_bot`` has run.
 
     Returning None rather than raising keeps presentation helpers usable in
-    tests and in ``/selftest`` paths that render without a live client.
+    tests that render without a live client.
     """
     return _bot

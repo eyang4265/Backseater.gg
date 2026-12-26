@@ -4,7 +4,8 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
 
-from bot_app.commands.player import matchhistory
+from bot_app.commands import shared
+from bot_app.commands.player import match_history
 from bot_app.commands.shared import Target
 from bot_app.history import format_match_history_line, match_history_score
 
@@ -100,17 +101,17 @@ class MatchHistoryRoleTests(unittest.IsolatedAsyncioTestCase):
 
         client.match.side_effect = payload
         ctx = SimpleNamespace(defer=AsyncMock(), respond=AsyncMock())
-        cog = matchhistory.MatchHistoryCommands()
+        cog = match_history.MatchHistoryCommands()
         with patch.object(
-            matchhistory, "target_for", AsyncMock(return_value=Target("me", "NA1", "Me#NA1"))
+            shared, "target_for", AsyncMock(return_value=Target("me", "NA1", "Me#NA1"))
         ), patch.object(
-            matchhistory, "get_client", return_value=client
+            match_history, "get_client", return_value=client
         ), patch.object(
-            matchhistory.ddragon, "catalog", return_value=None
+            match_history.ddragon, "catalog", return_value=None
         ), patch.object(
-            matchhistory, "solo_match_lp_changes", return_value={expected[0]: 21}
-        ) as lp_lookup, patch.object(matchhistory, "set_player_author"):
-            await cog.matchhistory.callback(cog, ctx, None, None, "Ranked Solo/Duo", "Ashe", None, "ADC")
+            match_history, "ranked_match_lp_changes", return_value={expected[0]: 21}
+        ) as lp_lookup, patch.object(match_history, "set_player_author"):
+            await cog.match_history.callback(cog, ctx, None, None, "Ranked Solo/Duo", "Ashe", "ADC")
 
         ctx.defer.assert_awaited_once()
         ctx.respond.assert_awaited_once()
@@ -121,7 +122,7 @@ class MatchHistoryRoleTests(unittest.IsolatedAsyncioTestCase):
         lp_lookup.assert_called_once_with("me", expected)
         embed = ctx.respond.call_args.kwargs["embed"]
         self.assertEqual(embed.footer.text, "ADC · Ranked Solo/Duo · Ashe")
-        self.assertIn("10W 0L", embed.title)
+        self.assertEqual(embed.title, "Match History (10W 0L)")
         rows = embed.description.split("\n\n")
         self.assertEqual(len(rows), 10)
         self.assertIn("+21 LP", rows[0])

@@ -9,14 +9,14 @@ from bot_app.store import Account, save_accounts, save_tracker_state, write_json
 from tests.support import temporary_state
 
 from bot_app.lp_history import (
-    since_local_days,
-    solo_match_lp_changes,
+    SESSION_GAP_SECONDS,
+    recent_standings,
+    ranked_match_lp_changes,
     tft_match_lp_changes,
-    since_local_midnight,
     summarize,
     summary_text,
 )
-from bot_app.queues import SOLO_QUEUE_ID
+from bot_app.queues import FLEX_QUEUE_ID, SOLO_QUEUE_ID
 from bot_app.ranks import RankSnapshot
 from bot_app.store import PlayerState
 
@@ -30,7 +30,7 @@ class MatchDeltaLookupTests(unittest.TestCase):
         with temporary_state():
             save_accounts({"1": Account("1", "league", "NA1", "One#NA1")})
             save_tracker_state({"1": history, "teammate:league": PlayerState(
-                history={SOLO_QUEUE_ID: [{"m": "two", "d": -15}]})})
+                history={SOLO_QUEUE_ID: [{"m": "two", "d": -15}], FLEX_QUEUE_ID: [{"m": "flex", "d": 7}]})})
             events = {
                 "lol:one": {"players": [{"puuid": "league", "lp": 10}]},
                 "lol:batch": {"players": [{"puuid": "league", "lp": 99}]},
@@ -38,7 +38,8 @@ class MatchDeltaLookupTests(unittest.TestCase):
                 "tft:old": {"players": [{"puuid": "tft", "lp": 35}]},
             }
             write_json(daily_summary.STATE_PATH, {"channels": {"1": {"events": events}}})
-            self.assertEqual(solo_match_lp_changes("league", games), {"one": 0, "two": -15, "old": -9})
+            self.assertEqual(ranked_match_lp_changes("league", games + ["flex"]),
+                             {"one": 0, "two": -15, "old": -9, "flex": 7})
             self.assertEqual(tft_match_lp_changes("tft", games), {"old": 35})
             self.assertEqual(tft_match_lp_changes("league", games), {})
 
@@ -98,6 +99,18 @@ class LpHistoryTests(unittest.TestCase):
         )
         self.assertIsNone(state.history[SOLO_QUEUE_ID][-1]["d"])
 
+    def test_first_rank_after_an_unranked_snapshot_is_marked_as_a_placement(self) -> None:
+        """Only a saved unranked standing right before the game shows a placement."""
+        rank = RankSnapshot("GOLD", "II", 10, 3, 2)
+        for before, match_id, attributable, placed in (
+            (RankSnapshot(), "m", True, True), (None, "m", True, False), (RankSnapshot(), None, True, False),
+            (RankSnapshot(), "m", False, False), (RankSnapshot("GOLD", "III", 90, 2, 2), "m", True, False),
+        ):
+            state = PlayerState(ranks={SOLO_QUEUE_ID: before})
+            state.record_rank(SOLO_QUEUE_ID, rank, match_id=match_id, won=True, attributable=attributable)
+            loaded = PlayerState.from_json(state.to_json()).history[SOLO_QUEUE_ID][0]
+            self.assertEqual(loaded.get("placed", False), placed)
+
     def test_local_midnight_boundary(self) -> None:
         """Verify that local midnight boundary."""
         zone = ZoneInfo("America/Los_Angeles")
@@ -106,14 +119,12 @@ class LpHistoryTests(unittest.TestCase):
         state = PlayerState(
             history={
                 SOLO_QUEUE_ID: [
-                    {"t": midnight - 1, "d": 99},
-                    {"t": midnight, "d": 12, "w": True},
+                    {"t": midnight - SESSION_GAP_SECONDS - 1, "v": 1500, "d": 99},
+                    {"t": midnight, "v": 1500, "d": 12, "w": True},
                 ]
             }
         )
-        entries = since_local_midnight(
-            state, SOLO_QUEUE_ID, "America/Los_Angeles", now=now
-        )
+        entries = recent_standings(state.history[SOLO_QUEUE_ID], 1, now=now)
         self.assertEqual(len(entries), 1)
         self.assertEqual(summarize(entries).net, 12)
 
@@ -125,15 +136,17 @@ class LpHistoryTests(unittest.TestCase):
         state = PlayerState(
             history={
                 SOLO_QUEUE_ID: [
-                    {"t": first_midnight - 1, "d": 99},
-                    {"t": first_midnight, "d": 10, "w": True},
+                    {"t": first_midnight - SESSION_GAP_SECONDS - 1, "v": 1500, "d": 99},
+                    {"t": first_midnight, "v": 1500, "d": 10, "w": True},
                     {
                         "t": datetime(2026, 8, 13, 8, tzinfo=zone).timestamp(),
+                        "v": 1500,
                         "d": -8,
                         "w": False,
                     },
                     {
                         "t": datetime(2026, 8, 14, 11, tzinfo=zone).timestamp(),
+                        "v": 1500,
                         "d": 12,
                         "w": True,
                     },
@@ -141,20 +154,7 @@ class LpHistoryTests(unittest.TestCase):
             }
         )
 
-        entries = since_local_days(
-            state,
-            SOLO_QUEUE_ID,
-            "America/Los_Angeles",
-            days=3,
-            now=now,
-        )
+        entries = recent_standings(state.history[SOLO_QUEUE_ID], 3, now=now)
 
         self.assertEqual(len(entries), 3)
         self.assertEqual(summarize(entries).net, 14)
-
-    def test_local_days_rejects_non_positive_window(self) -> None:
-        """Reject invalid windows even when called outside Discord validation."""
-        with self.assertRaises(ValueError):
-            since_local_days(
-                PlayerState(), SOLO_QUEUE_ID, "America/Los_Angeles", days=0
-            )

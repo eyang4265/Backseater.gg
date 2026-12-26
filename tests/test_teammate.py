@@ -7,12 +7,12 @@ from unittest.mock import MagicMock, patch
 
 from bot_app import store
 from bot_app.account_registry import RegistryError
-from bot_app.commands.add import (
-    _switch_to_companion,
-    _promote_from_companion,
-    _register_companion,
+from bot_app.account_types import (
+    switch_to_companion,
+    promote_from_companion,
+    register_companion,
 )
-from bot_app.commands.registry import _account_line, _is_unlinked, _teammate_line
+from bot_app.commands.account import _account_line, _companion_line
 from bot_app.render import build_match_columns
 from bot_app.store import (
     Account,
@@ -23,18 +23,18 @@ from bot_app.store import (
     update_teammates,
 )
 
-from tests.support import temporary_state
+from tests.support import patch_all, temporary_state
 
 
 class SwitchRegistryTests(unittest.TestCase):
     def test_demote_moves_a_tracked_account_into_the_teammate_registry(self) -> None:
-        with temporary_state() as root, patch.object(
-            store, "TEAMMATE_DATA_PATH", root / "teammates.json"
+        with temporary_state() as root, patch_all(
+            "TEAMMATE_DATA_PATH", ("state_files", "store_accounts"), root / "teammates.json"
         ):
             store._teammate_puuid_cache.invalidate()
             save_accounts({"55": Account("55", "p-league", "EUW1", "Real#EUW")})
 
-            mate = _switch_to_companion("55", "teammate")
+            mate = switch_to_companion("55", "teammate")
 
             self.assertEqual((mate.discord_id, mate.puuid, mate.server), ("55", "p-league", "EUW1"))
             self.assertNotIn("55", load_accounts())
@@ -42,21 +42,21 @@ class SwitchRegistryTests(unittest.TestCase):
             self.assertEqual(teammate_puuids(), frozenset({"p-league"}))
 
     def test_demote_without_a_tracked_account_is_rejected(self) -> None:
-        with temporary_state() as root, patch.object(
-            store, "TEAMMATE_DATA_PATH", root / "teammates.json"
+        with temporary_state() as root, patch_all(
+            "TEAMMATE_DATA_PATH", ("state_files", "store_accounts"), root / "teammates.json"
         ):
             with self.assertRaisesRegex(RegistryError, "no saved account"):
-                _switch_to_companion("999", "teammate")
+                switch_to_companion("999", "teammate")
 
     def test_promote_re_tracks_and_drops_the_teammate_entry(self) -> None:
         league = Account("55", "p-league", "NA1", "Real#NA1")
         tft = Account("55", "p-tft", "NA1", "Real#NA1")
-        with temporary_state() as root, patch.object(
-            store, "TEAMMATE_DATA_PATH", root / "teammates.json"
+        with temporary_state() as root, patch_all(
+            "TEAMMATE_DATA_PATH", ("state_files", "store_accounts"), root / "teammates.json"
         ), patch(
-            "bot_app.commands.add.track_account", return_value=league
+            "bot_app.account_types.track_account", return_value=league
         ), patch(
-            "bot_app.commands.add.track_tft_account", return_value=tft
+            "bot_app.account_types.track_tft_account", return_value=tft
         ):
             store._teammate_puuid_cache.invalidate()
             update_teammates(
@@ -65,9 +65,9 @@ class SwitchRegistryTests(unittest.TestCase):
                 )
             )
 
-            result = _promote_from_companion("55", 25)
+            result = promote_from_companion("55", 25)
 
-            self.assertEqual(result, (league, tft))
+            self.assertEqual(result[:2], (league, tft))
             self.assertEqual(load_teammates(), {})
 
 
@@ -77,15 +77,19 @@ class AccountsListingTests(unittest.TestCase):
         self.assertEqual(line, "⭐ <@123456789012345678> — **Real#NA1** (NA1)")
 
     def test_unlinked_account_renders_a_marker(self) -> None:
-        self.assertTrue(_is_unlinked("000000000000000001"))
-        self.assertFalse(_is_unlinked("123456789012345678"))
         line = _account_line(Account("000000000000000001", "p", "EUW1", "Solo#EUW"))
         self.assertEqual(line, "⭐ *(unlinked)* — **Solo#EUW** (EUW1)")
 
+    def test_an_alt_shows_its_owner_and_that_it_is_an_alt(self) -> None:
+        line = _account_line(
+            Account("000000000000000001", "p", "NA1", "Alt#NA1", "123456789012345678", False)
+        )
+        self.assertEqual(line, "⭐ <@123456789012345678> — **Alt#NA1** (NA1) · alt")
+
     def test_teammate_line_shows_the_tie_only_when_present(self) -> None:
-        tied = _teammate_line(Account("42", "p", "NA1", "Mate#NA1"))
+        tied = _companion_line(Account("42", "p", "NA1", "Mate#NA1"), "⭐")
         self.assertEqual(tied, "⭐ **Mate#NA1** (NA1) — <@42>")
-        loose = _teammate_line(Account("", "p", "NA1", "Mate#NA1"))
+        loose = _companion_line(Account("", "p", "NA1", "Mate#NA1"), "⭐")
         self.assertEqual(loose, "⭐ **Mate#NA1** (NA1)")
 
 
@@ -112,8 +116,8 @@ def _participant(puuid: str, name: str) -> dict[str, object]:
 class TeammateStoreTests(unittest.TestCase):
     def test_round_trip_and_cache_invalidation(self) -> None:
         """Saved teammates reload, and the cached puuid set refreshes."""
-        with temporary_state() as root, patch.object(
-            store, "TEAMMATE_DATA_PATH", root / "teammates.json"
+        with temporary_state() as root, patch_all(
+            "TEAMMATE_DATA_PATH", ("state_files", "store_accounts"), root / "teammates.json"
         ):
             store._teammate_puuid_cache.invalidate()
             self.assertEqual(teammate_puuids(), frozenset())
@@ -146,18 +150,18 @@ class TeammateStoreTests(unittest.TestCase):
             self.assertEqual(teammate_puuids(), frozenset())
 
     def test_add_teammate_resolves_and_stores_tied_to_the_user(self) -> None:
-        """`/add ... account_type:teammate` stores a bare PUUID tied to the user."""
+        """`/account add ... account_type:teammate` stores a bare PUUID tied to the user."""
         client = MagicMock()
         client.puuid.side_effect = lambda name, tag, platform: (
             "mate-puuid" if platform == "EUW1" else None
         )
         client.home_platform.return_value = "EUW1"
         client.riot_id.return_value = "Mate#EUW"
-        with temporary_state() as root, patch.object(
-            store, "TEAMMATE_DATA_PATH", root / "teammates.json"
-        ), patch("bot_app.commands.add.get_client", return_value=client):
+        with temporary_state() as root, patch_all(
+            "TEAMMATE_DATA_PATH", ("state_files", "store_accounts"), root / "teammates.json"
+        ), patch("bot_app.account_types.get_client", return_value=client):
             store._teammate_puuid_cache.invalidate()
-            account = _register_companion("456", "Mate", "EUW", "teammate")
+            account = register_companion("456", "Mate", "EUW", "teammate")
 
             self.assertEqual(account.puuid, "mate-puuid")
             self.assertEqual(account.server, "EUW1")
@@ -173,10 +177,10 @@ class TeammateBoldingTests(unittest.TestCase):
         _participant("stranger", "Zed"),
     ]
 
-    @patch("bot_app.render.emoji_lookup.champion_emoji", return_value="<:c:1>")
-    @patch("bot_app.render.ddragon.catalog", return_value=None)
-    @patch(
-        "bot_app.render._positions_by_index",
+    @patch("bot_app.render_text.emoji_lookup.champion_emoji", return_value="<:c:1>")
+    @patch("bot_app.render_details.ddragon.catalog", return_value=None)
+    @patch_all(
+        "_positions_by_index", ("render_lookups", "render"),
         return_value=["Top", "Jungle", "Middle"],
     )
     @patch(
@@ -197,10 +201,10 @@ class TeammateBoldingTests(unittest.TestCase):
         self.assertTrue(by_name["Mate"].startswith("**"))
         self.assertFalse(by_name["Stranger"].startswith("**"))
 
-    @patch("bot_app.render.emoji_lookup.champion_emoji", return_value="<:c:1>")
-    @patch("bot_app.render.ddragon.catalog", return_value=None)
-    @patch(
-        "bot_app.render._positions_by_index",
+    @patch("bot_app.render_text.emoji_lookup.champion_emoji", return_value="<:c:1>")
+    @patch("bot_app.render_details.ddragon.catalog", return_value=None)
+    @patch_all(
+        "_positions_by_index", ("render_lookups", "render"),
         return_value=["Top", "Jungle", "Middle"],
     )
     @patch(

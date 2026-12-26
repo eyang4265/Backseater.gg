@@ -40,21 +40,6 @@ _RUNE_ALIASES = {
     "nimbus cloak": "NimbusCloak",
 }
 
-_SUMMONER_SPELL_NAMES = {
-    "1": "SummonerBoost",  # Cleanse
-    "3": "SummonerExhaust",
-    "4": "SummonerFlash",
-    "6": "SummonerHaste",  # Ghost
-    "7": "SummonerHeal",
-    "11": "SummonerSmite",
-    "12": "SummonerTeleport",
-    "13": "SummonerMana",  # Clarity
-    "14": "SummonerDot",  # Ignite
-    "21": "SummonerBarrier",
-    "32": "SummonerSnowball",
-    "39": "SummonerSnowURFSnowball_Mark",
-}
-
 
 def _emoji_index() -> dict[str, Any]:
     """Handle index."""
@@ -191,16 +176,6 @@ def rune_emoji(name: str | None) -> Any | None:
     return named_emoji(
         f"{name}Keystone" if name else None,
         prefixes=("rune_", "rune"),
-    )
-
-
-def summoner_spell_emoji(spell_id: str | int | None) -> Any | None:
-    """Find a summoner-spell emoji using the supplied Riot asset filenames."""
-    if spell_id is None:
-        return None
-    name = str(spell_id)
-    return named_emoji(
-        name if name.startswith("Summoner") else _SUMMONER_SPELL_NAMES.get(name)
     )
 
 

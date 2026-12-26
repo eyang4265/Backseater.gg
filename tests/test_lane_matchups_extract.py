@@ -87,41 +87,20 @@ def _base_timeline(gold_by_pid=None):
 
 
 class SampleConstructionFilterTests(unittest.TestCase):
-    def test_wrong_queue_is_excluded(self) -> None:
-        """Verify that wrong queue is excluded."""
-        match = _match(_base_participants(), queue_id=440)
-        self.assertEqual(lane_outcomes(match, _base_timeline()), [])
-
-    def test_short_game_is_excluded(self) -> None:
-        """Verify that short game is excluded."""
-        match = _match(_base_participants(), duration=600)
-        self.assertEqual(lane_outcomes(match, _base_timeline()), [])
-
-    def test_remake_is_excluded(self) -> None:
-        """Verify that remake is excluded."""
-        participants = _base_participants()
-        participants[0]["gameEndedInEarlySurrender"] = True
-        match = _match(participants)
-        self.assertEqual(lane_outcomes(match, _base_timeline()), [])
-
-    def test_missing_role_assignment_is_excluded(self) -> None:
-        """Verify that missing role assignment is excluded."""
-        participants = _base_participants()
-        participants[0]["teamPosition"] = ""
-        match = _match(participants)
-        self.assertEqual(lane_outcomes(match, _base_timeline()), [])
-
-    def test_duplicate_role_on_one_side_is_excluded(self) -> None:
-        """Verify that duplicate role on one side is excluded."""
-        participants = _base_participants()
-        participants[0]["teamPosition"] = "MIDDLE"
-        match = _match(participants)
-        self.assertEqual(lane_outcomes(match, _base_timeline()), [])
-
-    def test_missing_timeline_is_excluded(self) -> None:
-        """Verify that missing timeline is excluded."""
-        match = _match(_base_participants())
-        self.assertEqual(lane_outcomes(match, None), [])
+    def test_ineligible_games_are_excluded(self) -> None:
+        for case, match_options, player_changes, has_timeline in (
+            ("wrong queue", {"queue_id": 440}, {}, True),
+            ("short game", {"duration": 600}, {}, True),
+            ("remake", {}, {"gameEndedInEarlySurrender": True}, True),
+            ("missing role", {}, {"teamPosition": ""}, True),
+            ("duplicate role", {}, {"teamPosition": "MIDDLE"}, True),
+            ("missing timeline", {}, {}, False),
+        ):
+            with self.subTest(case=case):
+                participants = _base_participants()
+                participants[0].update(player_changes)
+                timeline = _base_timeline() if has_timeline else None
+                self.assertEqual(lane_outcomes(_match(participants, **match_options), timeline), [])
 
     def test_valid_game_produces_one_row_per_role_except_jungle(self) -> None:
         """Verify that valid game produces one row per role except jungle."""

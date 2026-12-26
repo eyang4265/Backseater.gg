@@ -4,7 +4,7 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
-from bot_app.commands.synergy import SynergyCommands, synergy_embed
+from bot_app.commands.group_champs import SynergyCommands, synergy_embed
 from bot_app.synergy_records import SynergyRecord, aggregate_synergies
 from tests.test_party import match
 
@@ -99,15 +99,15 @@ class SynergyCommandTests(unittest.IsolatedAsyncioTestCase):
                 target = SimpleNamespace(puuid="a", riot_id="A#NA1", server="NA1")
                 rows = [SynergyRecord(tuple("abcde"), 440, (str(i),) * 5, 3, 2)
                         for i in range(count)]
-                with patch("bot_app.commands.synergy.log_command"), \
-                     patch("bot_app.commands.synergy.target_for", return_value=target), \
-                     patch("bot_app.commands.synergy.load_accounts", return_value={}), \
-                     patch("bot_app.commands.synergy.load_teammates", return_value={}), \
-                     patch("bot_app.commands.synergy.load_partymates", return_value={}), \
-                     patch("bot_app.commands.synergy.get_match_cache") as cache, \
-                     patch("bot_app.commands.synergy.aggregate_synergies", return_value=rows):
+                with patch("bot_app.commands.group_champs.log_command"), \
+                     patch("bot_app.commands.group_champs.target_for", return_value=target), \
+                     patch("bot_app.commands.group_champs.load_accounts", return_value={}), \
+                     patch("bot_app.commands.group_champs.load_teammates", return_value={}), \
+                     patch("bot_app.commands.group_champs.load_partymates", return_value={}), \
+                     patch("bot_app.commands.group_champs.get_match_cache") as cache, \
+                     patch("bot_app.commands.group_champs.aggregate_synergies", return_value=rows):
                     cache.return_value.player_match_payloads.return_value = []
-                    await SynergyCommands.synergy.callback(SynergyCommands(), ctx, size=5)
+                    await SynergyCommands.group_champs.callback(SynergyCommands(), ctx, size=5)
                 kwargs = ctx.respond.await_args.kwargs
                 self.assertEqual("view" in kwargs, count > 1)
                 if count > 1:
@@ -121,14 +121,14 @@ class SynergyCommandTests(unittest.IsolatedAsyncioTestCase):
             self.assertIsNone(args[1])
             self.assertIsNone(args[2])
             return target
-        with patch("bot_app.commands.synergy.log_command"), \
-             patch("bot_app.commands.synergy.target_for", side_effect=lookup), \
-             patch("bot_app.commands.synergy.load_accounts", return_value={}), \
-             patch("bot_app.commands.synergy.load_teammates", return_value={}), \
-             patch("bot_app.commands.synergy.load_partymates", return_value={}), \
-             patch("bot_app.commands.synergy.get_match_cache") as cache:
+        with patch("bot_app.commands.group_champs.log_command"), \
+             patch("bot_app.commands.group_champs.target_for", side_effect=lookup), \
+             patch("bot_app.commands.group_champs.load_accounts", return_value={}), \
+             patch("bot_app.commands.group_champs.load_teammates", return_value={}), \
+             patch("bot_app.commands.group_champs.load_partymates", return_value={}), \
+             patch("bot_app.commands.group_champs.get_match_cache") as cache:
             cache.return_value.player_match_payloads.return_value = []
-            await SynergyCommands.synergy.callback(SynergyCommands(), ctx)
+            await SynergyCommands.group_champs.callback(SynergyCommands(), ctx)
             cache.return_value.player_match_payloads.assert_called_once_with("a")
         self.assertIn("No cached groups", ctx.respond.await_args.kwargs["embed"].description)
 
@@ -137,14 +137,14 @@ class SynergyCommandTests(unittest.IsolatedAsyncioTestCase):
             ctx = SimpleNamespace(author=SimpleNamespace(id=1), defer=AsyncMock(), respond=AsyncMock())
             targets = [SimpleNamespace(puuid="a", riot_id="A#NA1", server="NA1"),
                        SimpleNamespace(puuid=companion_id, riot_id="B#NA1", server="NA1")]
-            with patch("bot_app.commands.synergy.log_command"), \
-                 patch("bot_app.commands.synergy.target_for", side_effect=targets), \
-                 patch("bot_app.commands.synergy.load_accounts", return_value={}), \
-                 patch("bot_app.commands.synergy.load_teammates", return_value={}), \
-                 patch("bot_app.commands.synergy.load_partymates", return_value={}), \
-                 patch("bot_app.commands.synergy.get_match_cache") as cache:
+            with patch("bot_app.commands.group_champs.log_command"), \
+                 patch("bot_app.commands.group_champs.target_for", side_effect=targets), \
+                 patch("bot_app.commands.group_champs.load_accounts", return_value={}), \
+                 patch("bot_app.commands.group_champs.load_teammates", return_value={}), \
+                 patch("bot_app.commands.group_champs.load_partymates", return_value={}), \
+                 patch("bot_app.commands.group_champs.get_match_cache") as cache:
                 cache.return_value.player_match_payloads.return_value = [match(str(i), "ab") for i in range(3)]
-                await SynergyCommands.synergy.callback(SynergyCommands(), ctx, teammate="B#NA1")
+                await SynergyCommands.group_champs.callback(SynergyCommands(), ctx, teammate="B#NA1")
             embed = ctx.respond.await_args.kwargs["embed"]
             if companion_id == "b": self.assertIn("B#NA1", embed.fields[0].value)
             else: self.assertIn("other than", embed.description)

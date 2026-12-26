@@ -5,6 +5,7 @@ import logging
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from bot_app.logging_config import ConsoleFormatter, configure_logging
 
@@ -54,6 +55,20 @@ class ConfigureLoggingTests(unittest.TestCase):
         for handler in root.handlers[:]:
             handler.close()
             root.removeHandler(handler)
+
+    def test_file_log_rotates_and_keeps_a_fixed_number_of_old_files(self) -> None:
+        """A long-running process cannot grow its log without a limit."""
+        with tempfile.TemporaryDirectory() as directory, \
+                patch("bot_app.logging_config.LOG_MAX_BYTES", 200), \
+                patch("bot_app.logging_config.LOG_BACKUPS", 2):
+            configure_logging("INFO", log_path=Path(directory) / "bot.log")
+            for number in range(20):
+                logging.getLogger("bot_app.tracker").info("line %d", number)
+            names = sorted(path.name for path in Path(directory).iterdir())
+            newest = (Path(directory) / "bot.log").read_text(encoding="utf-8")
+            self.tearDown()
+        self.assertEqual(names, ["bot.log", "bot.log.1", "bot.log.2"])
+        self.assertIn("line 19", newest)
 
     def test_file_log_is_detailed_and_contains_no_terminal_escapes(self) -> None:
         """The durable log keeps full dates, milliseconds, and full logger names."""

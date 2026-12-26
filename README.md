@@ -4,20 +4,20 @@ A Discord bot that tracks Riot accounts: it announces League ranked matches
 with LP changes and a damage chart, plus completed Teamfight Tactics
 placements with per-tracked-player LP changes. It renders League live lobbies
 with each player's rank and exposes TFT through the explicitly prefixed
-`/tftmatch` command. (TFT live lobbies are disabled while Riot's
+`/tft-match` command. (TFT live lobbies are disabled while Riot's
 Spectator-TFT-V5 endpoint returns HTTP 403 for the TFT key.) Owner-only
-`/add` resolves and stores both the League
-and TFT PUUIDs; `/tftadd` remains available when the TFT Riot ID differs or its
-half needs to be retried, and `/tftupdate` refreshes the TFT PUUID from a
-stored League PUUID for every tracked account. It also answers profile/mastery/timeline lookups — `/timeline`
-plots that player's kills and deaths on the minimap and tracks their gold lead
-over the lane opponent at every five-minute mark. `/matchhistory` shows up to
+`/account add` resolves and stores both the League
+and TFT PUUIDs; `/tft-add` remains available when the TFT Riot ID differs or its
+half needs to be retried, and `/tft-update` refreshes the TFT PUUID from a
+stored League PUUID for every tracked account. It also answers profile and mastery
+lookups. (`/match-stats` and the other commands listed in
+`bot_app/commands/disabled.py` are switched off for now.) `/match-history` shows up to
 ten recent games with their result, champion, KDA, CS, queue, duration, and a
 W/L score; mode and champion filters search recent games for up to ten matches.
 
-`/leaguecommands` lists every public League/general command and `/tftcommands`
-lists every public TFT-prefixed command. Both are generated from the registered
-command tree, so new public commands appear automatically.
+`/help` lists the public League/general commands, with buttons to switch to the
+TFT-prefixed ones. Both lists are generated from the registered command tree, so
+new public commands appear automatically.
 
 ## Running it
 
@@ -25,12 +25,12 @@ command tree, so new public commands appear automatically.
 python3 -m pip install -r requirements.txt
 ```
 
-Configuration is read from environment variables first, then from
-`json/secrets.json` (gitignored — copy `json/secrets.example.json` and fill it
+Configuration is read from environment variables first, then systemd credentials,
+then `json/secrets.json` (gitignored — copy `json/secrets.example.json` and fill it
 in). Required: `DISCORD_TOKEN`, `RIOT_API_KEY`, `DISCORD_OWNER_ID`,
 `ANNOUNCEMENT_CHANNEL_ID`. TFT commands additionally require `TFT_API_KEY`.
 Optional: `GUILD_IDS`,
-`POLL_INTERVAL_SECONDS`, `MAX_TRACKED_ACCOUNTS`, `TIMEZONE` (IANA name),
+`POLL_INTERVAL_SECONDS`, `MAX_TRACKED_ACCOUNTS`,
 `MATCH_CACHE_ENABLED`, `LOG_LEVEL`, and `VIBECODE_DATA_DIR` (defaults to the
 gitignored `data/` directory).
 
@@ -61,9 +61,11 @@ The checks do not modify the protected hard rules.
 
 ## Layout
 
-`bot_app` uses explicit boundaries for domain values, services, adapters,
-presentation, and Discord handlers. Architecture tests keep pure modules free of
-I/O dependencies and prevent services from importing command modules.
+`bot_app` separates pure rules, adapters, presentation, and Discord handlers.
+Architecture tests keep pure modules free of I/O dependencies and keep shared
+modules from importing commands. `announce`, `tracker`, `store`, `render`, and
+`charts` are the entry points for modules with the same prefix (`state_files` and
+`chart_style` hold their shared basics).
 
 | Layer | Modules | Responsibility |
 | --- | --- | --- |

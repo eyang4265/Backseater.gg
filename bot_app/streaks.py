@@ -5,6 +5,8 @@ from __future__ import annotations
 import logging
 from typing import Any
 
+from .history import is_remake, player_result
+from .lp_history import ranked_match_lp_changes
 from .riot import RiotAPIError, TTLCache, get_client
 
 LOGGER = logging.getLogger(__name__)
@@ -12,16 +14,17 @@ _MARKERS = TTLCache(ttl_seconds=300)
 
 
 def _outcome(match: dict[str, Any], puuid: str) -> bool | None:
-    """Require an explicit finished result; unknown results/remakes break streaks."""
+    """Require an explicit finished result; unknown results and uncounted remakes break streaks."""
     info = match.get("info", {})
     if not info.get("gameEndTimestamp") or info.get("resultUnavailable"):
         return None
     participant = next((p for p in info.get("participants", [])
                         if p.get("puuid") == puuid), {})
-    if participant.get("gameEndedInEarlySurrender"):
-        return None
-    win = participant.get("win")
-    return win if isinstance(win, bool) else None
+    lp_change = None
+    if is_remake(info):
+        match_id = match.get("metadata", {}).get("matchId")
+        lp_change = ranked_match_lp_changes(puuid, [match_id]).get(match_id)
+    return player_result(info, participant, lp_change)
 
 
 def streak_marker(puuid: str, server: str | None, start_ms: int | None,

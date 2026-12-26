@@ -3,7 +3,9 @@
 from collections import Counter
 from dataclasses import dataclass, field
 
-from .queues import ARENA_QUEUE_IDS, QUEUE_NAMES, queue_name
+from .history import player_result
+from .queues import ARENA_QUEUE_IDS, QUEUE_NAMES
+from .winrate import played
 
 
 @dataclass
@@ -18,8 +20,14 @@ class PartyRecord:
     lineups: Counter = field(default_factory=Counter)
 
 
-def aggregate_parties(matches, puuid, known_puuids, game_mode=None, size=None):
-    """Group three-to-five known teammates; shared teams do not prove a premade."""
+def aggregate_parties(matches, puuid, known_puuids, size=None, remake_lp=None, queues=None,
+                      champion=None, role="All Roles"):
+    """Group three-to-five known teammates; shared teams do not prove a premade.
+
+    ``remake_lp`` holds the player's recorded LP by match ID, which decides remakes.
+    ``queues`` limits games to exact queue IDs, and ``champion`` and ``role`` to what
+    ``puuid`` played.
+    """
     groups = {}
     seen = set()
     known = set(known_puuids) | {puuid}
@@ -32,13 +40,18 @@ def aggregate_parties(matches, puuid, known_puuids, game_mode=None, size=None):
         queue = info.get("queueId")
         if queue not in QUEUE_NAMES or queue in ARENA_QUEUE_IDS:
             continue
-        if game_mode and game_mode.casefold() not in queue_name(queue).casefold():
+        if queues is not None and queue not in queues:
             continue
         participants = info.get("participants", [])
-        if info.get("resultUnavailable") or any(p.get("gameEndedInEarlySurrender") for p in participants):
+        if info.get("resultUnavailable"):
             continue
         player = next((p for p in participants if p.get("puuid") == puuid), None)
         if player is None or player.get("teamId") not in (100, 200):
+            continue
+        if not played(player, champion, role):
+            continue
+        result = player_result(info, player, (remake_lp or {}).get(match_id))
+        if result is None:
             continue
         team = [p for p in participants if p.get("teamId") == player["teamId"]]
         if len(team) != 5 or any(p.get("bot") or not p.get("puuid") for p in team):
@@ -50,14 +63,14 @@ def aggregate_parties(matches, puuid, known_puuids, game_mode=None, size=None):
             continue
         row = groups.setdefault((roster, queue), PartyRecord(roster, queue))
         row.games += 1
-        row.wins += int(player["win"])
+        row.wins += int(result)
         lineup = []
         for member in team:
             if member["puuid"] not in roster:
                 continue
-            role = member.get("teamPosition") or "Unknown"
-            row.roles.setdefault(member["puuid"], Counter())[role] += 1
-            champion = member.get("championName") or "Unknown"
-            lineup.append((member["puuid"], "Wukong" if champion == "MonkeyKing" else champion))
+            position = member.get("teamPosition") or "Unknown"
+            row.roles.setdefault(member["puuid"], Counter())[position] += 1
+            pick = member.get("championName") or "Unknown"
+            lineup.append((member["puuid"], "Wukong" if pick == "MonkeyKing" else pick))
         row.lineups[tuple(sorted(lineup))] += 1
     return sorted(groups.values(), key=lambda r: (-r.games, -r.wins / r.games, r.roster, r.queue_id))

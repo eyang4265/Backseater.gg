@@ -5,12 +5,14 @@ from __future__ import annotations
 import discord
 from discord.ext import commands
 
+from ..arena_teams import ARENA_TEAM_MARKERS
+from ..daily_summary import LP_GAIN_MARKER, LP_LOSS_MARKER
 from ..render import make_embed
 from .shared import GUILD_IDS, log_command
 
 
 def build_emoji_legend() -> discord.Embed:
-    """Explain player markers, controls, Worlds team logos, and reaction subscriptions."""
+    """Explain player markers, daily recap squares, controls, Worlds team logos, and reaction subscriptions."""
     embed = make_embed("", title="Emoji Guide")
     sections = (
         ("Worlds alerts", (
@@ -25,7 +27,7 @@ def build_emoji_legend() -> discord.Embed:
             "👥 — Saved partymate inferred from repeated same-team games.",
             "😢 — Tracked player with no known same-team companions; solo queue is not confirmed.",
             "🫂 — Exactly two players in the game would otherwise display ⭐.",
-            "🤡 — Five known players, four known + one unknown in Ranked Flex, or an inferred five-stack; not a confirmed party roster. Never shown in Ranked 5s or Clash.",
+            "🤡 — Five known players, four known + one unknown in Ranked Flex, one tracked + three or four 👤 or two tracked + three 👤 in a live Ranked Flex game, or an inferred five-stack; not a confirmed party roster. Never shown in Ranked 5s or Clash.",
         )),
         ("Previous game", (
             "👤 — Previous ally, on your team again.",
@@ -40,6 +42,11 @@ def build_emoji_legend() -> discord.Embed:
             "🎉 — Ranked division or tier promotion.",
             "📉 — Ranked division or tier demotion.",
             "Promotion/demotion replaces the streak icon. Mayhem and Clash omit streaks.",
+        )),
+        ("Daily Recap", (
+            f"{LP_GAIN_MARKER} — Gained LP that day.",
+            f"{LP_LOSS_MARKER} — Lost LP that day.",
+            "Solo and Flex pages only; no square for 0 or unknown LP.",
         )),
         ("Display Menu & Items", (
             "🧑 — Player names.",
@@ -59,7 +66,7 @@ def build_emoji_legend() -> discord.Embed:
             "👁️ — Vision score.",
         )),
         ("Team Colors & Game Icons", (
-            "🔵 🔴 🟢 🟡 🟣 ⚪ 🟤 🟠 — Arena team colors matching the charts; placement is shown separately.",
+            f"{' '.join(ARENA_TEAM_MARKERS)} — Arena teams from 1st to 8th place, matching the chart colors.",
             "Champion icons use original artwork, including Worlds player names; plain text when unavailable.",
             "Renata Glasc also uses the Renata champion icon in stats.",
             "Rank, item, rune, and summoner-spell icons represent the named game content.",

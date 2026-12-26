@@ -19,6 +19,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
+from ..history import is_remake
 from ..queues import SOLO_QUEUE_ID
 from ..timeline import MatchTimeline, max_level_for_position, opponent_participant_id
 
@@ -89,11 +90,6 @@ def _valid_role_assignment(participants: list[dict[str, Any]]) -> bool:
         if len(positions) != 5 or not all(positions) or len(set(positions)) != 5:
             return False
     return True
-
-
-def _is_remake(participants: list[dict[str, Any]]) -> bool:
-    """Handle remake."""
-    return any(p.get("gameEndedInEarlySurrender") for p in participants)
 
 
 def _solo_kill_diff(
@@ -305,7 +301,7 @@ def lane_outcomes(
     participants = info.get("participants", []) or []
     if len(participants) != 10:
         return []
-    if _is_remake(participants):
+    if is_remake(info):
         return []
     if not _valid_role_assignment(participants):
         return []

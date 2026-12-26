@@ -1,11 +1,14 @@
 """Champion leaderboard thresholds, exclusions, ordering, and acknowledgement."""
 
+import asyncio
+import threading
 import unittest
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
 
 from bot_app.best_player import aggregate_best_players, BestPlayerRow, QUEUE_CHOICES
-from bot_app.commands.bestplayer import BestPlayerCommands, bestplayer_embed
+from bot_app.history import MATCH_LIST_START
+from bot_app.commands.champ_ranking import BestPlayerCommands, bestplayer_embed
 from bot_app.best_player_history import BestPlayerHistory, fetch_best_players
 from bot_app.riot import RiotAPIError
 
@@ -77,14 +80,14 @@ class BestPlayerHistoryTests(unittest.TestCase):
         with patch('bot_app.best_player_history.load_accounts', return_value=accounts), \
              patch('bot_app.best_player_history.get_client', return_value=client), \
              patch('bot_app.best_player_history.get_match_cache') as cache, \
-             patch('bot_app.best_player_history.PAGE_SIZE', 2), \
+             patch('bot_app.match_history.PAGE_SIZE', 2), \
              patch('bot_app.best_player_history.time.time', return_value=2000000000):
             cache.return_value.iter_match_payloads.return_value = iter(cached)
             return fetch_best_players(1)
 
     def test_window_filters_cached_and_fetched_matches_including_boundaries(self):
         end_ms = 2000000000 * 1000
-        start_ms = end_ms - 180 * 86400 * 1000
+        start_ms = MATCH_LIST_START * 1000
         account = SimpleNamespace(puuid='a', riot_id='A', server='NA1')
         cached = [game(0, gameStartTimestamp=start_ms - 1),
                   game(1, gameStartTimestamp=start_ms),
@@ -101,7 +104,7 @@ class BestPlayerHistoryTests(unittest.TestCase):
         result = self.scan({'a': account}, cached, client)
         self.assertEqual(result.matches, 4)
         self.assertEqual(result.rows, [BestPlayerRow('a', 'Garen', 4, 4)])
-        self.assertIn('Last 180 days', bestplayer_embed(result.rows, result.names).description)
+        self.assertIn('Since patch 26.1', bestplayer_embed(result.rows, result.names).description)
 
     def test_pages_to_exhaustion_deduplicates_shared_matches_and_accounts(self):
         a = SimpleNamespace(puuid='a', riot_id='A', server='NA1')
@@ -116,9 +119,15 @@ class BestPlayerHistoryTests(unittest.TestCase):
         self.assertEqual(client.match.call_count, 4)
         self.assertEqual([call.kwargs['start'] for call in client.match_ids.call_args_list], [0, 2, 4, 0, 2])
         self.assertEqual(len({call.kwargs['end_time'] for call in client.match_ids.call_args_list}), 1)
-        self.assertTrue(all(call.kwargs['start_time'] == 2000000000 - 180 * 86400
-                            for call in client.match_ids.call_args_list))
         self.assertEqual([(r.puuid, r.games) for r in result.rows], [('a', 4), ('b', 1)])
+
+    def test_a_fetched_game_from_a_dropped_patch_is_not_counted(self):
+        account = SimpleNamespace(puuid='a', riot_id='A', server='NA1')
+        client = Mock()
+        client.match_ids.side_effect = [['1', '2'], []]
+        client.match.side_effect = lambda mid, _: game(int(mid), gameVersion='15.24.1' if mid == '1' else '16.1.1')
+        result = self.scan({'a': account}, [], client)
+        self.assertEqual((result.matches, result.unavailable_matches), (1, 0))
 
     def test_failed_history_keeps_cached_results_and_reports_partial(self):
         account = SimpleNamespace(puuid='a', riot_id='A', server='NA1')
@@ -154,17 +163,17 @@ class BestPlayerCommandTests(unittest.IsolatedAsyncioTestCase):
         ctx = SimpleNamespace(author=SimpleNamespace(id=1), defer=AsyncMock(),
             respond=AsyncMock(return_value=SimpleNamespace(id=123, channel=channel)))
         result = BestPlayerHistory([BestPlayerRow('a', f'Champion{i}', 20, 15) for i in range(11)], {'a': 'Player'}, 1)
-        def scan(minimum, scope, *, progress):
+        def scan(minimum, scope, *, progress, end_time):
             ctx.defer.assert_awaited_once()
             ctx.respond.assert_awaited_once()
             self.assertEqual((minimum, scope), (min_games, queue))
             progress(1, 1, 11)
             return result
         cog = BestPlayerCommands()
-        with patch('bot_app.commands.bestplayer.log_command'), \
-             patch('bot_app.commands.bestplayer.fetch_best_players', side_effect=scan):
-            await BestPlayerCommands.bestplayer.callback(cog, ctx, min_games=min_games, queue=queue)
-        self.assertFalse(cog._running)
+        with patch('bot_app.commands.champ_ranking.log_command'), \
+             patch('bot_app.commands.champ_ranking.fetch_best_players', side_effect=scan):
+            await BestPlayerCommands.champ_ranking.callback(cog, ctx, min_games=min_games, queue=queue)
+        self.assertEqual(cog._pending, 0)
         channel.get_partial_message.assert_called_once_with(123)
         view = message.edit.await_args.kwargs['view']
         self.assertEqual(view.max_page, 1)
@@ -180,23 +189,48 @@ class BestPlayerCommandTests(unittest.IsolatedAsyncioTestCase):
     async def test_custom_filters_reach_scan_and_every_page(self):
         await self.run_command(20, 'Ranked Solo/Duo')
 
-    async def test_running_scan_rejected_without_starting_second_worker(self):
-        ctx = SimpleNamespace(author=SimpleNamespace(id=1), respond=AsyncMock())
+    async def test_a_second_scan_waits_and_covers_the_same_days(self):
+        started, finish, ends = asyncio.Event(), threading.Event(), []
+        loop = asyncio.get_running_loop()
+
+        def scan(minimum, scope, *, progress, end_time):
+            ends.append(end_time)
+            loop.call_soon_threadsafe(started.set)
+            finish.wait(2)
+            return BestPlayerHistory([], {}, 0)
+
+        def context(user):
+            message = SimpleNamespace(edit=AsyncMock())
+            channel = SimpleNamespace(get_partial_message=Mock(return_value=message))
+            message.id, message.channel = 123, channel
+            return SimpleNamespace(author=SimpleNamespace(id=user), channel=channel, defer=AsyncMock(),
+                respond=AsyncMock(return_value=SimpleNamespace(id=123, channel=channel))), message
+
         cog = BestPlayerCommands()
-        cog._running = True
-        with patch('bot_app.commands.bestplayer.log_command'), \
-             patch('bot_app.commands.bestplayer.fetch_best_players') as scan:
-            await BestPlayerCommands.bestplayer.callback(cog, ctx)
-        scan.assert_not_called()
-        self.assertTrue(ctx.respond.await_args.kwargs['ephemeral'])
+        (first, _), (second, waiting) = context(1), context(2)
+        with patch('bot_app.commands.champ_ranking.log_command'), \
+             patch('bot_app.commands.champ_ranking.fetch_best_players', side_effect=scan):
+            run = BestPlayerCommands.champ_ranking.callback
+            one = asyncio.create_task(run(cog, first))
+            await asyncio.wait_for(started.wait(), 2)
+            two = asyncio.create_task(run(cog, second))
+            for _ in range(10):
+                await asyncio.sleep(0)
+            self.assertEqual(len(ends), 1)
+            self.assertIn('Fetching matches', second.respond.await_args.kwargs['embed'].description)
+            finish.set()
+            await asyncio.gather(one, two)
+        self.assertEqual(ends[0], ends[1])
+        second.respond.assert_awaited_once()
+        self.assertIn('view', waiting.edit.await_args.kwargs)
 
     async def test_failure_reports_error_and_releases_guard(self):
         message = SimpleNamespace(edit=AsyncMock())
         reply = SimpleNamespace(id=123, channel=SimpleNamespace(get_partial_message=Mock(return_value=message)))
         ctx = SimpleNamespace(author=SimpleNamespace(id=1), defer=AsyncMock(), respond=AsyncMock(return_value=reply))
         cog = BestPlayerCommands()
-        with patch('bot_app.commands.bestplayer.log_command'), \
-             patch('bot_app.commands.bestplayer.fetch_best_players', side_effect=RuntimeError('failed')):
-            await BestPlayerCommands.bestplayer.callback(cog, ctx)
-        self.assertFalse(cog._running)
+        with patch('bot_app.commands.champ_ranking.log_command'), \
+             patch('bot_app.commands.champ_ranking.fetch_best_players', side_effect=RuntimeError('failed')):
+            await BestPlayerCommands.champ_ranking.callback(cog, ctx)
+        self.assertEqual(cog._pending, 0)
         self.assertIn('scan failed', message.edit.await_args.kwargs['embed'].description)

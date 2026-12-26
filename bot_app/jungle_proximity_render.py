@@ -1,7 +1,7 @@
 """Shared jungle-proximity embed rendering.
 
 Used by both the match announcements' Jungle Proximity display option and the
-``/jungleproximity`` command so the two never diverge.
+``/jungle-lanes`` command so the two never diverge.
 """
 
 from __future__ import annotations
@@ -82,20 +82,6 @@ def jungle_chart_checkpoints(
         chart_checkpoints.append((minutes, breakdowns))
     LOGGER.debug("Jungle proximity: computed %s checkpoint(s)", len(chart_checkpoints))
     return chart_checkpoints
-
-
-async def build_jungle_proximity_chart(
-    match: dict[str, Any], timeline: dict[str, Any] | None
-) -> discord.File | None:
-    """Render just the jungle-proximity checkpoint bar chart, no embed fields.
-
-    Shared by the Chart dropdown's Jungle Proximity option, which swaps only
-    the chart image behind whichever Display columns are already on screen.
-    """
-    chart_checkpoints = await asyncio.to_thread(jungle_chart_checkpoints, match, timeline)
-    if not chart_checkpoints:
-        return None
-    return await asyncio.to_thread(build_jungle_proximity_comparison_chart, chart_checkpoints)
 
 
 async def build_jungle_proximity_embed(

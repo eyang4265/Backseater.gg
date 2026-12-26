@@ -1,4 +1,4 @@
-"""Persistent opt-outs that prevent default channels from bypassing /unsetchannel."""
+"""Persistent opt-outs that prevent default channels from bypassing /channel remove."""
 
 import threading
 

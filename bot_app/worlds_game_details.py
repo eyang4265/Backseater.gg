@@ -1,14 +1,14 @@
 """Worlds game winners from saved metadata and previously received series scores."""
 
 from .config import DATA_DIR
-from .store import read_json
+from .store import read_cache_json, read_json
 
 CACHE_DIR = DATA_DIR / "worlds_game_details"
 
 
 def load_game_details(series, game):
     """Reuse validated metadata or recover a winner from unambiguous saved scores."""
-    saved = read_json(CACHE_DIR / (game["id"] + ".json"), None)
+    saved = read_cache_json(CACHE_DIR / (game["id"] + ".json"), None)
     if (isinstance(saved, dict) and saved.get("series_id") == series["id"]
             and saved.get("game_id") == game["id"] and saved.get("game_number") == game["number"]
             and saved.get("winner") in series["teams"]

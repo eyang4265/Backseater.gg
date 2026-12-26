@@ -6,7 +6,7 @@ from concurrent.futures import ThreadPoolExecutor
 from unittest.mock import patch
 
 from bot_app.store import (
-    Account, load_partymates, remember_partymates, save_partymates,
+    Account, league_state_transaction, load_partymates, remember_partymates, save_partymates,
     save_accounts, save_teammates,
 )
 from tests.support import temporary_state
@@ -57,7 +57,7 @@ class PartymateStorageTests(unittest.TestCase):
         with temporary_state():
             original = Account("123", "a", "NA1", "Alice#NA1")
             remember_partymates([original])
-            with patch("bot_app.store.save_partymates") as save:
+            with patch("bot_app.store_accounts.save_partymates") as save:
                 remember_partymates([Account("", "a", "NA1", "")])
                 save.assert_not_called()
             remember_partymates([Account("", "b", "KR", "Bob#KR")])
@@ -70,6 +70,14 @@ class PartymateStorageTests(unittest.TestCase):
             with ThreadPoolExecutor(max_workers=4) as pool:
                 list(pool.map(lambda account: remember_partymates([account]), accounts))
             self.assertEqual(set(load_partymates()), {str(i) for i in range(20)})
+
+    def test_reading_does_not_wait_for_a_poll_holding_the_state_lock(self):
+        with temporary_state():
+            account = Account("", "a", "NA1", "Alice#NA1")
+            remember_partymates([account])
+            with ThreadPoolExecutor(max_workers=1) as pool:
+                with league_state_transaction():
+                    self.assertEqual(pool.submit(load_partymates).result(timeout=2), {"a": account})
 
     def test_missing_and_malformed_storage_degrades_safely(self):
         with temporary_state() as root:

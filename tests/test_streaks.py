@@ -98,10 +98,10 @@ class TopSummaryTests(unittest.IsolatedAsyncioTestCase):
         player = TrackedPlayer('p', 'Player#NA1', 'NA1')
         game = {'gameStartTime': START, 'gameQueueConfigId': 420,
                 'participants': match(True)['info']['participants']}
-        with patch('bot_app.announce.ddragon.catalog', return_value=None), \
-             patch('bot_app.announce.remember_game_partymates'), \
-             patch('bot_app.announce.fetch_rank', return_value=RankSnapshot('GOLD', 'II', 37)), \
-             patch('bot_app.announce.streak_marker', return_value=' 🔥'):
+        with patch('bot_app.announce_formatting.ddragon.catalog', return_value=None), \
+             patch('bot_app.announce_formatting.remember_game_partymates'), \
+             patch('bot_app.announce_formatting.fetch_rank', return_value=RankSnapshot('GOLD', 'II', 37)), \
+             patch('bot_app.announce_formatting.streak_marker', return_value=' 🔥'):
             completed = announce.format_match(match(True, pentaKills=1), [player])
             live = announce.format_live_game(game, [player])
         self.assertIn('🖐️ 🔥', completed.text.splitlines()[1])
@@ -110,8 +110,8 @@ class TopSummaryTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn('🖐️', live.text)
         self.assertEqual(match_announcement_from_payload(match_announcement_payload(completed)), completed)
         self.assertEqual(live_game_announcement_from_payload(live_game_announcement_payload(live)), live)
-        with patch('bot_app.announce.build_match_columns', return_value=TeamColumns()), \
-             patch('bot_app.announce.build_lobby_columns', return_value=TeamColumns()):
+        with patch('bot_app.announce_embeds.build_match_columns', return_value=TeamColumns()), \
+             patch('bot_app.announce_embeds.build_lobby_columns', return_value=TeamColumns()):
             for mode in ({}, {'show_rank_names': True}, {'show_mastery': True}):
                 finished_embed, _ = await announce.build_announcement_embed(
                     completed, existing_chart_url='https://example.com/chart.png', **mode)
@@ -127,9 +127,9 @@ class TopSummaryTests(unittest.IsolatedAsyncioTestCase):
                 finished['info']['queueId'] = queue_id
                 game = {'gameStartTime': START, 'gameQueueConfigId': queue_id,
                         'participants': finished['info']['participants']}
-                with patch('bot_app.announce.ddragon.catalog', return_value=None), \
-                     patch('bot_app.announce.remember_game_partymates'), \
-                     patch('bot_app.announce.streak_marker', return_value=streak) as marker:
+                with patch('bot_app.announce_formatting.ddragon.catalog', return_value=None), \
+                     patch('bot_app.announce_formatting.remember_game_partymates'), \
+                     patch('bot_app.announce_formatting.streak_marker', return_value=streak) as marker:
                     completed = announce.format_match(finished, [player])
                     live = announce.format_live_game(game, [player])
                 marker.assert_not_called()
@@ -142,8 +142,8 @@ class TopSummaryTests(unittest.IsolatedAsyncioTestCase):
                 finished = match(None)
                 finished['info'].update(queueId=queue_id, resultUnavailable=True)
                 finished['liveGameSnapshot'] = {'text': '**Live Game**\nPlayer — Annie' + streak}
-                with patch('bot_app.announce.ddragon.catalog', return_value=None), \
-                     patch('bot_app.announce.streak_marker') as marker:
+                with patch('bot_app.announce_formatting.ddragon.catalog', return_value=None), \
+                     patch('bot_app.announce_formatting.streak_marker') as marker:
                     announcement = announce.format_match(finished, [TrackedPlayer('p', 'Player', 'NA1')])
                 marker.assert_not_called()
                 self.assertIn('Player — Annie', announcement.text)
@@ -176,16 +176,16 @@ class PromotionTests(unittest.TestCase):
         from tests.support import temporary_state
         before = RankSnapshot('GOLD', 'II', 90, wins=10)
         after = RankSnapshot('GOLD', 'I', 10, wins=11)
-        with temporary_state(), patch('bot_app.announce.ddragon.catalog', return_value=None), \
-             patch('bot_app.announce.remember_game_partymates'):
+        with temporary_state(), patch('bot_app.announce_formatting.ddragon.catalog', return_value=None), \
+             patch('bot_app.announce_formatting.remember_game_partymates'):
             for streak in (' 🔥', ' 🥶'):
-                with patch('bot_app.announce.streak_marker', return_value=streak) as marker:
+                with patch('bot_app.announce_formatting.streak_marker', return_value=streak) as marker:
                     announcement = announce.format_match(match(True), [
                         TrackedPlayer('p', 'Player#NA1', 'NA1', rank=after, previous_rank=before)])
                     self.assertIn('🎉', announcement.text.splitlines()[1])
                     self.assertNotIn(streak, announcement.text)
                     marker.assert_not_called()
-            with patch('bot_app.announce.streak_marker', return_value=' 🔥'):
+            with patch('bot_app.announce_formatting.streak_marker', return_value=' 🔥'):
                 after = RankSnapshot('GOLD', 'II', 99, wins=11)
                 announcement = announce.format_match(match(True), [
                     TrackedPlayer('p', 'Player#NA1', 'NA1', rank=after, previous_rank=before)])
@@ -208,9 +208,9 @@ class PromotionTests(unittest.TestCase):
                 save_tracker_state({'teammate:p' if teammate else '1': state})
                 finished = match(True)
                 finished['metadata'] = {'matchId': 'NA1_1'}
-                with patch('bot_app.announce.ddragon.catalog', return_value=None), \
-                     patch('bot_app.announce.remember_game_partymates'), \
-                     patch('bot_app.announce.streak_marker', return_value='') as marker:
+                with patch('bot_app.announce_formatting.ddragon.catalog', return_value=None), \
+                     patch('bot_app.announce_formatting.remember_game_partymates'), \
+                     patch('bot_app.announce_formatting.streak_marker', return_value='') as marker:
                     announcement = announce.format_match(finished, [TrackedPlayer('p', 'Player#NA1', 'NA1')])
                     self.assertIn('🎉', announcement.text)
                     marker.assert_not_called()
@@ -244,12 +244,12 @@ class PromotionTests(unittest.TestCase):
         after = RankSnapshot('GOLD', 'III', 75, wins=10, losses=6)
         for teammate in (False, True):
             with self.subTest(teammate=teammate), temporary_state(), \
-                 patch('bot_app.announce.ddragon.catalog', return_value=None), \
-                 patch('bot_app.announce.remember_game_partymates'):
+                 patch('bot_app.announce_formatting.ddragon.catalog', return_value=None), \
+                 patch('bot_app.announce_formatting.remember_game_partymates'):
                 if not teammate:
                     save_accounts({'1': Account('1', 'p', 'NA1', 'Player#NA1')})
                 for streak in (' 🔥', ' 🥶'):
-                    with patch('bot_app.announce.streak_marker', return_value=streak) as marker:
+                    with patch('bot_app.announce_formatting.streak_marker', return_value=streak) as marker:
                         announcement = announce.format_match(match(False), [
                             TrackedPlayer('p', 'Player#NA1', 'NA1', rank=after, previous_rank=before)])
                         self.assertIn('📉', announcement.text.splitlines()[1])
@@ -263,7 +263,7 @@ class PromotionTests(unittest.TestCase):
                 save_tracker_state({'teammate:p' if teammate else '1': state})
                 finished = match(False)
                 finished['metadata'] = {'matchId': 'NA1_1'}
-                with patch('bot_app.announce.streak_marker', return_value=' 🥶') as marker:
+                with patch('bot_app.announce_formatting.streak_marker', return_value=' 🥶') as marker:
                     announcement = announce.format_match(finished, [TrackedPlayer('p', 'Player#NA1', 'NA1')])
                     self.assertIn('📉', announcement.text)
                     marker.assert_not_called()

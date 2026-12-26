@@ -8,7 +8,7 @@ import unittest
 from unittest.mock import AsyncMock, Mock, patch
 
 from bot_app import worlds_routing as routing
-from bot_app.commands.setworldschannel import WorldsChannelCommands
+from bot_app.commands.set_worlds_channel import WorldsChannelCommands
 
 
 class WorldsRouteStoreTests(unittest.TestCase):
@@ -66,16 +66,16 @@ class WorldsChannelCommandTests(unittest.IsolatedAsyncioTestCase):
             ctx.defer.assert_awaited_once_with(ephemeral=True)
             self.assertEqual((guild, channel, kind), (1, 30, "worlds"))
 
-        with patch("bot_app.commands.setworldschannel.log_command"), \
-             patch("bot_app.commands.setworldschannel.configure_channel", side_effect=save) as store:
-            await WorldsChannelCommands.setworldschannel.callback(WorldsChannelCommands(Mock()), ctx)
+        with patch("bot_app.commands.set_worlds_channel.log_command"), \
+             patch("bot_app.commands.set_worlds_channel.configure_channel", side_effect=save) as store:
+            await WorldsChannelCommands.set_worlds_channel.callback(WorldsChannelCommands(Mock()), ctx)
         store.assert_called_once()
         self.assertIn("<#30>", ctx.respond.call_args.kwargs["embed"].description)
 
     async def test_missing_permissions_does_not_save_route(self):
         ctx = self.context(allowed=False)
-        with patch("bot_app.commands.setworldschannel.log_command"), \
-             patch("bot_app.commands.setworldschannel.configure_channel") as save:
-            await WorldsChannelCommands.setworldschannel.callback(WorldsChannelCommands(Mock()), ctx)
+        with patch("bot_app.commands.set_worlds_channel.log_command"), \
+             patch("bot_app.commands.set_worlds_channel.configure_channel") as save:
+            await WorldsChannelCommands.set_worlds_channel.callback(WorldsChannelCommands(Mock()), ctx)
         save.assert_not_called()
         self.assertIn("Add Reactions", ctx.respond.call_args.kwargs["embed"].description)

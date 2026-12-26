@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import os
 import sys
+from logging.handlers import RotatingFileHandler
 from pathlib import Path
 from typing import TextIO
 
@@ -117,13 +118,19 @@ def _supports_color(stream: TextIO) -> bool:
     return bool(getattr(stream, "isatty", lambda: False)()) and "NO_COLOR" not in os.environ
 
 
+LOG_MAX_BYTES = 10_000_000
+LOG_BACKUPS = 5
+
+
 def configure_logging(level: str, *, log_path: str | Path = "bot.log") -> None:
     """Install distinct console and file handlers for the process."""
     console = logging.StreamHandler(sys.stderr)
     console.addFilter(CategoryFilter())
     console.setFormatter(ConsoleFormatter(use_color=_supports_color(sys.stderr)))
 
-    file_handler = logging.FileHandler(log_path, encoding="utf-8")
+    file_handler = RotatingFileHandler(
+        log_path, maxBytes=LOG_MAX_BYTES, backupCount=LOG_BACKUPS, encoding="utf-8"
+    )
     file_handler.addFilter(CategoryFilter())
     file_handler.setFormatter(
         logging.Formatter(

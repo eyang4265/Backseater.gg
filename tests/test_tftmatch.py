@@ -1,4 +1,4 @@
-"""The ``/tftmatch`` command's response wiring."""
+"""The ``/tft-match`` command's response wiring."""
 
 import unittest
 from types import SimpleNamespace
@@ -7,7 +7,7 @@ from unittest.mock import AsyncMock, Mock, patch
 import discord
 
 from bot_app.commands.shared import Target
-from bot_app.commands.tftmatch import TftMatchCommands
+from bot_app.commands.tft_match import TftMatchCommands
 
 
 class TftMatchResponseTests(unittest.IsolatedAsyncioTestCase):
@@ -23,23 +23,24 @@ class TftMatchResponseTests(unittest.IsolatedAsyncioTestCase):
         cog = TftMatchCommands(Mock())
         with (
             patch(
-                "bot_app.commands.tftmatch.tft_target_for",
+                "bot_app.commands.tft_match.tft_target_for",
                 AsyncMock(return_value=Target("me", "NA1", "Me#NA1")),
             ),
-            patch("bot_app.commands.tftmatch.get_client", return_value=client),
-            patch("bot_app.commands.tftmatch.fetch_tft_rank", return_value=None),
+            patch("bot_app.commands.tft_match.get_client", return_value=client),
+            patch("bot_app.commands.shared.get_client", return_value=client),
+            patch("bot_app.commands.tft_match.fetch_tft_rank", return_value=None),
             patch(
-                "bot_app.commands.tftmatch.format_match",
+                "bot_app.commands.tft_match.format_match",
                 return_value=SimpleNamespace(game_type="tft"),
             ),
             patch(
-                "bot_app.commands.tftmatch.build_announcement_embed",
+                "bot_app.commands.tft_match.build_announcement_embed",
                 AsyncMock(return_value=(discord.Embed(), None)),
             ),
-            patch("bot_app.commands.tftmatch.MatchAnnouncementView"),
-            patch("bot_app.commands.tftmatch.remember_match_view_state", AsyncMock()),
+            patch("bot_app.commands.tft_match.MatchAnnouncementView"),
+            patch("bot_app.commands.tft_match.remember_match_view_state", AsyncMock()),
         ):
-            await cog.tftmatch.callback(cog, ctx, None, None, None)
+            await cog.tft_match.callback(cog, ctx, None, None)
         return ctx
 
     async def test_no_chart_means_no_file_kwarg(self) -> None:

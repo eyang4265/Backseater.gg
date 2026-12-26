@@ -107,49 +107,41 @@ class SampleMatchTests(unittest.TestCase):
             for participant in self.match["info"]["participants"]
         }
 
-    def test_every_participant_is_rated_within_range(self) -> None:
-        """Verify that every one of the ten participants gets a bounded score."""
-        self.assertEqual(len(self.ratings), 10)
-        for rating in self.ratings.values():
-            self.assertGreaterEqual(rating.score, 0.0)
-            self.assertLessEqual(rating.score, 10.0)
-            self.assertEqual(rating.confidence, "Full")
+    def test_sample_match_rating_contract(self) -> None:
+        with self.subTest(check="full and bounded scores"):
+            self.assertEqual(len(self.ratings), 10)
+            for rating in self.ratings.values():
+                self.assertGreaterEqual(rating.score, 0.0)
+                self.assertLessEqual(rating.score, 10.0)
+                self.assertEqual(rating.confidence, "Full")
 
-    def test_one_mvp_and_one_ace_are_stamped(self) -> None:
-        """Verify that exactly one MVP and one ACE label are assigned."""
-        labels = [r.label for r in self.ratings.values() if r.label]
-        self.assertCountEqual(labels, ["MVP", "ACE"])
-        mvp = next(r for r in self.ratings.values() if r.label == "MVP")
-        ace = next(r for r in self.ratings.values() if r.label == "ACE")
-        self.assertTrue(self.participants[mvp.puuid]["win"])
-        self.assertFalse(self.participants[ace.puuid]["win"])
+        with self.subTest(check="one MVP and one ACE"):
+            labels = [rating.label for rating in self.ratings.values() if rating.label]
+            self.assertCountEqual(labels, ["MVP", "ACE"])
+            mvp = next(rating for rating in self.ratings.values() if rating.label == "MVP")
+            ace = next(rating for rating in self.ratings.values() if rating.label == "ACE")
+            self.assertTrue(self.participants[mvp.puuid]["win"])
+            self.assertFalse(self.participants[ace.puuid]["win"])
 
-    def test_labels_go_to_the_best_score_on_each_side(self) -> None:
-        """Verify that MVP/ACE go to the highest score on their side, not just any."""
         for won, label in ((True, "MVP"), (False, "ACE")):
-            side = [
-                r
-                for r in self.ratings.values()
-                if bool(self.participants[r.puuid]["win"]) is won
-            ]
-            best = max(side, key=lambda rating: rating.score)
-            self.assertEqual(best.label, label)
+            with self.subTest(label=label):
+                side = [
+                    rating
+                    for rating in self.ratings.values()
+                    if bool(self.participants[rating.puuid]["win"]) is won
+                ]
+                best = max(side, key=lambda rating: rating.score)
+                self.assertEqual(best.label, label)
 
-    def test_lobby_average_sits_near_the_scale_midpoint(self) -> None:
-        """Verify a lobby-normalised match averages near the midpoint.
+        with self.subTest(check="lobby-normalised midpoint"):
+            # Only the fallback path is centred on the lobby.
+            mean = sum(rating.score for rating in self.ratings.values()) / len(self.ratings)
+            self.assertAlmostEqual(mean, 5.0, delta=1.5)
 
-        This is a property of the *fallback* path only: lobby z-scores are
-        centred by construction. Under corpus baselines a lobby is free to
-        average above or below 5.0, which is the entire point of them — see
-        :class:`CorpusNormalisationTests`.
-        """
-        mean = sum(r.score for r in self.ratings.values()) / len(self.ratings)
-        self.assertAlmostEqual(mean, 5.0, delta=1.5)
-
-    def test_display_buckets_return_all_six_in_order(self) -> None:
-        """Verify that display_buckets exposes all six buckets in a fixed order."""
+    def test_buckets_list_all_six_in_order(self) -> None:
+        """Verify that the buckets expose all six buckets in a fixed order."""
         rating = next(iter(self.ratings.values()))
-        labels = [label for label, _ in rating.display_buckets()]
+        labels = [label for label, _ in rating.buckets.items()]
         self.assertEqual(
             labels,
             ["Combat", "Economy", "Objectives", "Vision", "Utility", "Discipline"],

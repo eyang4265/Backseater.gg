@@ -29,6 +29,7 @@ json/tft_match_tracker_state.json
 
 # Bot logs.
 *.log
+*.log.*
 
 # Single-instance lock.
 bot.lock

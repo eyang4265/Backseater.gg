@@ -8,9 +8,9 @@ from unittest.mock import AsyncMock, Mock, patch
 
 import discord
 
-from bot_app.commands.patchnotes import PatchNotesCommands, patch_notes_pages
+from bot_app.commands.patch_notes import PatchNotesCommands, patch_notes_pages
 
-from bot_app.services.patch_notes import (
+from bot_app.patch_notes import (
     PatchNotesUnavailable,
     BotChange,
     parse_patch_notes,
@@ -38,7 +38,7 @@ class PatchNotesTests(unittest.TestCase):
     def test_file_changes_are_visible_without_committing(self) -> None:
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "PATCH_NOTES.md"
-            with patch("bot_app.services.patch_notes.PATCH_NOTES_PATH", path):
+            with patch("bot_app.patch_notes.PATCH_NOTES_PATH", path):
                 path.write_text("## 2026-09-18\n- First update.\n", encoding="utf-8")
                 self.assertEqual(recent_bot_changes()[0].summary, "First update.")
                 path.write_text("## 2026-09-18\n- New update.\n", encoding="utf-8")
@@ -65,8 +65,8 @@ class PatchNotesTests(unittest.TestCase):
                 ctx.defer.assert_awaited_once()
                 return changes
 
-            with patch("bot_app.commands.patchnotes.recent_bot_changes", side_effect=read):
-                await PatchNotesCommands.patchnotes.callback(PatchNotesCommands(Mock()), ctx)
+            with patch("bot_app.commands.patch_notes.recent_bot_changes", side_effect=read):
+                await PatchNotesCommands.patch_notes.callback(PatchNotesCommands(Mock()), ctx)
             descriptions = "".join(c.kwargs["embed"].description for c in ctx.respond.call_args_list)
             full = discord.utils.escape_mentions(discord.utils.escape_markdown(changes[0].summary))
             self.assertIn(full, descriptions)

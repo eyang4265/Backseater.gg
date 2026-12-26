@@ -7,7 +7,8 @@ from unittest.mock import AsyncMock, Mock, patch
 import discord
 
 from bot_app.counterstats import aggregate
-from bot_app.commands.matchups import CounterStatsCommands, CounterStatsView, _counter_embed
+from bot_app.commands.champ_matchups import CounterStatsCommands
+from bot_app.commands.matchup_report import CounterStatsView, _counter_embed
 from bot_app.counterstats import CounterRecord, CounterStatsReport
 
 
@@ -106,12 +107,64 @@ class CounterStatsTests(unittest.TestCase):
 
         self.assertIsNone(view.timeout)
 
+    def test_indexed_history_matches_a_full_cache_scan(self):
+        """Totals, including remakes and other players' games, must not change."""
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from bot_app.commands import matchup_report
+        from bot_app.match_cache import MatchCache
+
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "matches.sqlite"
+            cache = MatchCache(path)
+            for index in range(8):
+                payload = _match(str(index), win=index % 2 == 0)
+                payload["info"]["gameEndTimestamp"] = 1000 + index
+                if index == 6:
+                    for row in payload["info"]["participants"]:
+                        row["gameEndedInEarlySurrender"] = True
+                if index == 7:
+                    for row in payload["info"]["participants"]:
+                        row["puuid"] = f"other-{row.get('puuid')}"
+                self.assertTrue(cache.put(str(index), "NA1", payload))
+            scanned = list(cache.iter_match_payloads())
+            with cache._database() as db:
+                db.execute("INSERT INTO matches VALUES ('bad', 'NA1', 420, 2000, '{')")
+                db.execute(
+                    "INSERT INTO participants SELECT 'bad', puuid, team_id, remake, champion,"
+                    " win, kills, deaths, assists, cs, damage FROM participants"
+                    " WHERE match_id = '0' AND puuid = 'me'"
+                )
+            cache.close()
+            with patch.object(matchup_report, "get_match_cache", return_value=MatchCache(path)):
+                indexed = matchup_report._load_payloads("me", "NA1", scan_riot=False)
+        self.assertEqual(len(indexed), 7)  # The remake is read, but only its LP can make it count.
+        expected = aggregate(scanned, "me", "Garen")
+        self.assertEqual(expected.games, 6)
+        self.assertEqual(aggregate(indexed, "me", "Garen"), expected)
+
+    def test_failed_history_page_keeps_the_games_already_gathered(self):
+        from bot_app.commands import matchup_report
+        from bot_app.riot import RiotAPIError
+
+        client = Mock()
+        client.match_ids.side_effect = [
+            [f"new{index}" for index in range(100)], RiotAPIError("HTTP 429"),
+        ]
+        client.match.side_effect = lambda match_id, _server: {"metadata": {"matchId": match_id}}
+        with patch.object(matchup_report, "get_match_cache") as cache, \
+                patch.object(matchup_report, "get_client", return_value=client):
+            cache.return_value.player_match_payloads.return_value = ["cached"]
+            payloads = matchup_report._load_payloads("me", "NA1", scan_riot=True)
+        self.assertEqual(payloads[0], "cached")
+        self.assertEqual(len(payloads), 101)
+
     def test_background_scan_edits_channel_message(self):
         async def run():
             view = CounterStatsView([], "me", "Garen", "All Games", "Top", False, "player", 1)
             message = Mock(id=123)
             message.channel.get_partial_message.return_value.edit = AsyncMock()
-            with patch("bot_app.commands.matchups._load_payloads", return_value=[_match("1", win=True)]):
+            with patch("bot_app.commands.matchup_report._load_payloads", return_value=[_match("1", win=True)]):
                 await CounterStatsCommands(Mock())._finish_scan(message, view, "me", "NA1")
             message.channel.get_partial_message.assert_called_once_with(123)
             message.channel.get_partial_message.return_value.edit.assert_awaited_once()
@@ -126,8 +179,8 @@ class CounterStatsTests(unittest.TestCase):
             message.channel.get_partial_message.return_value.edit = AsyncMock(
                 side_effect=discord.NotFound(Mock(status=404, reason="Not Found"), "Unknown Message")
             )
-            with patch("bot_app.commands.matchups._load_payloads", return_value=[_match("1", win=True)]), \
-                    patch("bot_app.commands.matchups.LOGGER") as logger:
+            with patch("bot_app.commands.matchup_report._load_payloads", return_value=[_match("1", win=True)]), \
+                    patch("bot_app.commands.matchup_report.LOGGER") as logger:
                 await CounterStatsCommands(Mock())._finish_scan(message, view, "me", "NA1")
             logger.exception.assert_not_called()
             logger.info.assert_called_once()

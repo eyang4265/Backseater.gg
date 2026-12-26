@@ -7,6 +7,7 @@ import time
 from dataclasses import dataclass
 from typing import Any
 
+from .history import format_lp_change
 from .queues import FLEX_QUEUE_ID, QUEUE_TYPES, SOLO_QUEUE_ID
 from .riot import get_client
 
@@ -146,10 +147,12 @@ def value_to_rank(value: float | None) -> tuple[str, str, int] | None:
     )
 
 
-def lp_change(before: RankSnapshot | None, after: RankSnapshot | None) -> str | None:
-    """``"+18 LP"`` / ``"-14 LP"``, or None when either side is unusable."""
+def lp_change(
+    before: RankSnapshot | None, after: RankSnapshot | None, won: bool | None = None
+) -> str | None:
+    """``"+18 LP"`` / ``"-14 LP"`` / ``"-0 LP"`` for a loss, or None when either side is unusable."""
     delta = lp_difference(before, after)
-    return f"{delta:+d} LP" if delta is not None else None
+    return f"{format_lp_change(delta, won)} LP" if delta is not None else None
 
 
 def lp_difference(before: RankSnapshot | None, after: RankSnapshot | None) -> int | None:

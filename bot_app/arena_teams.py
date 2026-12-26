@@ -3,14 +3,21 @@
 from __future__ import annotations
 
 
-# Discord headings use color emoji while matplotlib needs matching hex colors.
-# Arena currently has six teams; the final two entries keep historical or future
-# eight-team payloads distinct without changing the presentation contract.
-ARENA_TEAM_MARKERS = ("🔵", "🔴", "🟢", "🟡", "🟣", "⚪", "🟤", "🟠")
-ARENA_TEAM_COLORS = (
-    "#0072B2", "#D55E00", "#009E73", "#F0E442",
-    "#CC79A7", "#FFFFFF", "#8C564B", "#E69F00",
+# One (heading circle, chart color) pair per placement, so the two cannot drift.
+# The first four chart colors come from the color-blind-friendly Okabe-Ito
+# palette, so the circles follow the chart. 3v3 has six teams, 2v2 has eight.
+ARENA_TEAM_STYLES = (
+    ("🔵", "#0072B2"),
+    ("🟠", "#D55E00"),
+    ("🟢", "#009E73"),
+    ("🟡", "#F0E442"),
+    ("🟣", "#B78CE6"),
+    ("⚪", "#FFFFFF"),
+    ("🟤", "#8C564B"),
+    ("🔴", "#C1121F"),
 )
+ARENA_TEAM_MARKERS = tuple(marker for marker, _color in ARENA_TEAM_STYLES)
+ARENA_TEAM_COLORS = tuple(color for _marker, color in ARENA_TEAM_STYLES)
 
 
 def arena_ordinal(placement: int) -> str:

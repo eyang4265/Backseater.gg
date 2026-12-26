@@ -8,23 +8,31 @@ import discord
 
 from bot_app.announce import MatchAnnouncement, publish
 
+from tests.support import patch_all, temporary_state
+
 
 class PublishTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self) -> None:
+        """Give each test its own delivery ledger."""
+        state = temporary_state()
+        state.__enter__()
+        self.addCleanup(state.__exit__, None, None, None)
+
     async def test_embed_is_built_once_and_files_are_distinct(self) -> None:
         """Verify that embed is built once and files are distinct."""
-        channels = [Mock(id=1, send=AsyncMock()), Mock(id=2, send=AsyncMock())]
+        channels = [Mock(id=1, send=AsyncMock(return_value=Mock(id=9))), Mock(id=2, send=AsyncMock(return_value=Mock(id=9)))]
         announcement = MatchAnnouncement("text", "Victory", {"info": {}}, {"p1"})
         chart = discord.File(io.BytesIO(b"png"), filename="damage.png")
         build = AsyncMock(return_value=(discord.Embed(title="match"), chart))
         with (
             patch("bot_app.daily_summary.record_announcement") as journal,
             patch("bot_app.announce.load_guild_channels", return_value={}),
-            patch("bot_app.announce.load_accounts", return_value={}),
+            patch_all("load_accounts", ("announce_formatting", "announce"), return_value={}),
             patch("bot_app.announce.resolve_announcement_channel", return_value=None),
             patch(
                 "bot_app.announce.resolve_announcement_channels", return_value=channels
             ),
-            patch("bot_app.announce.build_announcement_embed", build),
+            patch_all("build_announcement_embed", ("announce_views", "announce"), build),
         ):
             await publish(Mock(), [announcement])
 
@@ -40,10 +48,10 @@ class PublishTests(unittest.IsolatedAsyncioTestCase):
         build = AsyncMock()
         with (
             patch("bot_app.announce.load_guild_channels", return_value={}),
-            patch("bot_app.announce.load_accounts", return_value={}),
+            patch_all("load_accounts", ("announce_formatting", "announce"), return_value={}),
             patch("bot_app.announce.resolve_announcement_channel", return_value=None),
             patch("bot_app.announce.resolve_announcement_channels", return_value=[]),
-            patch("bot_app.announce.build_announcement_embed", build),
+            patch_all("build_announcement_embed", ("announce_views", "announce"), build),
             self.assertLogs("bot_app.announce", level="WARNING") as logs,
         ):
             await publish(
@@ -61,7 +69,7 @@ class PublishTests(unittest.IsolatedAsyncioTestCase):
             (720, "lol", True, False), (450, "tft", False, False),
         ):
             with self.subTest(queue=queue, game_type=game_type):
-                channels = [Mock(id=1, send=AsyncMock()), Mock(id=2, send=AsyncMock())]
+                channels = [Mock(id=1, send=AsyncMock(return_value=Mock(id=9))), Mock(id=2, send=AsyncMock(return_value=Mock(id=9)))]
                 announcement = MatchAnnouncement(
                     "finished", None, {"info": {"queueId": queue}}, {"p1"},
                     game_type=game_type, result_unavailable=unavailable,
@@ -69,11 +77,11 @@ class PublishTests(unittest.IsolatedAsyncioTestCase):
                 with (
                     patch("bot_app.daily_summary.record_announcement"),
                     patch("bot_app.announce.load_guild_channels", return_value={}),
-                    patch("bot_app.announce.load_accounts", return_value={}),
-                    patch("bot_app.announce.load_tft_accounts", return_value={}),
+                    patch_all("load_accounts", ("announce_formatting", "announce"), return_value={}),
+                    patch_all("load_tft_accounts", ("announce_tft", "announce"), return_value={}),
                     patch("bot_app.announce.resolve_announcement_channel", return_value=None),
                     patch("bot_app.announce.resolve_announcement_channels", return_value=channels),
-                    patch("bot_app.announce.build_announcement_embed", AsyncMock(return_value=(discord.Embed(), None))),
+                    patch_all("build_announcement_embed", ("announce_views", "announce"), AsyncMock(return_value=(discord.Embed(), None))),
                     patch("bot_app.announce.remember_match_view_state", AsyncMock()),
                 ):
                     await publish(Mock(), [announcement])

@@ -13,10 +13,12 @@ spend the request budget on it.
 Crawl shape: League-V4 apex leagues seed a starting set of puuids (a
 structural proxy for skill tier, since Match-V5 carries no rank — PLAN.md
 §6.2); each puuid's recent ranked-solo match ids are listed; each new match
-id not already in ``matches.sqlite`` costs two requests (match + timeline);
+id not already in the match database costs two requests (match + timeline);
 every participant in a newly-fetched match becomes a new seed. Matches
 already present in the cache are skipped before spending a request on them,
-per PLAN.md §7's "dedupe against matches.sqlite before spending a request".
+per PLAN.md §7's "dedupe against the match database before spending a request".
+The database keeps only games with a tracked player, so a later run cannot tell
+which other games an earlier one counted, and counts them again.
 
 Each harvested match feeds two corpora from the one pair of requests: the
 ``lane_matchups`` sufficient statistics this module was built for, and the
@@ -34,7 +36,7 @@ from typing import Iterable
 from ..match_cache import MatchCache, RatingBaselineStat, get_match_cache
 from ..queues import QUEUE_TYPES, SOLO_QUEUE_ID
 from ..routing import DEFAULT_PLATFORM
-from ..services.riot_api import RiotAPIError, get_client
+from ..riot import RiotAPIError, get_client
 from ..rating import rating_samples
 from ..rating_baselines import reset_default_baselines
 from .extract import lane_outcomes
@@ -77,9 +79,9 @@ def harvest(
     """Snowball-crawl ranked-solo matches, writing lane statistics as it goes.
 
     Returns the number of matches newly fetched from the API this call (not
-    the number of matches already cached and skipped). Safe to call
-    repeatedly — every match id is deduped against ``matches.sqlite`` first,
-    so a resumed run costs nothing extra for ground already covered.
+    the number of matches already cached and skipped). Each game counts once
+    per run. A later run counts games without a tracked player again, because
+    the match database does not keep them.
 
     ``max_matches`` bounds one call's request spend; callers running this as
     a background maintenance job should call it in small batches rather than

@@ -74,6 +74,27 @@ def lookup_platforms(code: str | None) -> list[str]:
     return ordered
 
 
+def lookup_attempts(tag: str | None, server: str | None) -> list[tuple[str, str]]:
+    """The ``(tag, platform)`` pairs a riot-id lookup tries, in order.
+
+    A missing tag is taken to be each platform's own.
+    """
+    return [(tag or code, code) for code in lookup_platforms(server)]
+
+
+def _any_of(items: list[str]) -> str:
+    """Join choices as "a, b, or c"."""
+    return ", ".join(items[:-1]) + f", or {items[-1]}"
+
+
+def not_found_text(name: str, tag: str | None, server: str | None) -> str:
+    """Say which Riot IDs ``lookup_attempts`` tried, and where for a typed tag."""
+    attempts = lookup_attempts(tag, server)
+    if tag:
+        return f"{name}#{tag} could not be found on {_any_of([code for _tag, code in attempts])}."
+    return f"Couldn't find {_any_of([f'{name}#{tried}' for tried, _code in attempts])}."
+
+
 def platform(code: str | None) -> Platform | None:
     """Handle platform."""
     if not code:
@@ -108,26 +129,6 @@ def opgg_url(code: str | None, riot_id: str | None) -> str | None:
         f"https://op.gg/lol/summoners/{found.opgg_slug}/{quote(name)}-{quote(tag)}"
         f"?hl={OPGG_LANG}"
     )
-
-
-def opgg_champion_url(
-    code: str | None, internal_id: str | None, position: str | None = None
-) -> str | None:
-    """Return an OP.GG champion stats/build URL for a platform and role."""
-    if code and code.upper() == "GLOBAL":
-        if not internal_id:
-            return None
-        path = f"https://op.gg/lol/champions/{quote(internal_id)}/build"
-        if position and position != "all":
-            path += f"/{quote(position)}"
-        return f"{path}?region=global&hl={OPGG_LANG}"
-    found = platform(code)
-    if found is None or found.opgg_slug is None or not internal_id:
-        return None
-    path = f"https://op.gg/lol/champions/{quote(internal_id)}/build"
-    if position and position != "all":
-        path += f"/{quote(position)}"
-    return f"{path}?region={found.opgg_slug}&hl={OPGG_LANG}"
 
 
 def split_riot_id(

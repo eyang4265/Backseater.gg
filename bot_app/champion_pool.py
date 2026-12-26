@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Iterable
 
+from .history import player_result
 from .queues import FLEX_QUEUE_ID, SOLO_QUEUE_ID
 
 POOL_QUEUES = frozenset({400, SOLO_QUEUE_ID, 430, FLEX_QUEUE_ID, 480, 490})
@@ -28,7 +29,7 @@ class PoolRow:
 
 
 def aggregate_pool(matches: Iterable[dict], puuid: str, queue: str = "All SR") -> tuple[PoolRow, ...]:
-    """Count non-remake games by champion and role.
+    """Count games by champion and role.
 
     Missing roles and nonstandard queues are excluded so lanes are comparable.
     Riot's MonkeyKing identifier is grouped under the display name Wukong.
@@ -51,7 +52,11 @@ def aggregate_pool(matches: Iterable[dict], puuid: str, queue: str = "All SR") -
         participant = next(
             (p for p in info.get("participants", ()) if p.get("puuid") == puuid), None
         )
-        if not participant or participant.get("gameEndedInEarlySurrender"):
+        if not participant:
+            continue
+        # The length filter above already drops every remake.
+        result = player_result(info, participant)
+        if result is None:
             continue
         role = str(participant.get("teamPosition") or participant.get("individualPosition") or "").upper()
         champion = str(participant.get("championName") or "")
@@ -61,7 +66,7 @@ def aggregate_pool(matches: Iterable[dict], puuid: str, queue: str = "All SR") -
             continue
         totals = records.setdefault((role, champion), [0, 0])
         totals[0] += 1
-        totals[1] += int(bool(participant.get("win")))
+        totals[1] += int(result)
     return tuple(
         PoolRow(role, champion, totals[0], totals[1])
         for (role, champion), totals in records.items()

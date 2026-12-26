@@ -3,8 +3,10 @@
 import unittest
 from unittest.mock import AsyncMock, Mock, patch
 
+import discord
 from discord.ext import commands
 
+from bot_app.riot import RiotUnavailableError
 from main import (
     ConnectState,
     handle_application_command_error,
@@ -22,6 +24,19 @@ class CommandErrorTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertTrue(handled)
         self.assertTrue(ctx.respond.await_args.kwargs["ephemeral"])
+
+    async def test_riot_trouble_during_a_lookup_is_explained(self) -> None:
+        """Any command's failed lookup says Riot is the problem, without an owner alert."""
+        for error in (
+            RiotUnavailableError(),
+            discord.ApplicationCommandInvokeError(RiotUnavailableError()),
+        ):
+            ctx = Mock(respond=AsyncMock())
+            self.assertTrue(await handle_application_command_error(ctx, error))
+            self.assertEqual(
+                ctx.respond.await_args.kwargs["embed"].description,
+                "Riot is having trouble right now. Try again in a minute.",
+            )
 
     async def test_unexpected_error_is_left_for_logging(self) -> None:
         """Verify that unexpected error is left for logging."""

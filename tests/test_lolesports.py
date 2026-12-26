@@ -16,7 +16,7 @@ class LiveFeedTests(unittest.TestCase):
         page = Mock(text=json.dumps(scheduled))
         live = Mock()
         live.json.return_value = {"data": {"esports": {"events": [event(state="inProgress")]}}}
-        with patch.object(lolesports.requests, "get", side_effect=[page, live]) as get, \
+        with patch.object(lolesports._session, "get", side_effect=[page, live]) as get, \
              patch.object(lolesports.time, "time", return_value=125):
             result = parse_series(lolesports.fetch_worlds_page())
         self.assertEqual(len(result), 2)
@@ -31,6 +31,6 @@ class LiveFeedTests(unittest.TestCase):
     def test_graphql_failure_does_not_silently_drop_live_games(self):
         live = Mock()
         live.json.return_value = {"errors": [{"message": "query changed"}]}
-        with patch.object(lolesports.requests, "get", side_effect=[Mock(text="page"), live]):
+        with patch.object(lolesports._session, "get", side_effect=[Mock(text="page"), live]):
             with self.assertRaises(lolesports.EsportsUnavailable):
                 lolesports.fetch_worlds_page()

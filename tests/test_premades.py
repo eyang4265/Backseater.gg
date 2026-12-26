@@ -45,7 +45,7 @@ class PremadeTests(unittest.TestCase):
         self.addCleanup(state.__exit__, None, None, None)
         self.cache = MatchCache(":memory:")
         self.addCleanup(self.cache.close)
-        rank = patch("bot_app.announce.fetch_rank", return_value=None)
+        rank = patch("bot_app.announce_formatting.fetch_rank", return_value=None)
         rank.start()
         self.addCleanup(rank.stop)
         patcher = patch("bot_app.premades.get_match_cache", return_value=self.cache)
@@ -60,7 +60,7 @@ class PremadeTests(unittest.TestCase):
         self.seed()
         game = {"gameQueueConfigId": 420, "gameStartTime": START, "platformId": "NA1",
                 "participants": participants()}
-        with patch("bot_app.announce.ddragon.catalog", return_value=None):
+        with patch("bot_app.announce_formatting.ddragon.catalog", return_value=None):
             live = announce.format_live_game(game, [TrackedPlayer("a", "Alice#NA1")])
             self.assertEqual(set(load_partymates()), {"a", "b"})
             match = announce.format_match(completed(), [TrackedPlayer("a", "Alice#NA1")])
@@ -97,7 +97,7 @@ class PremadeTests(unittest.TestCase):
         self.assertFalse(load_partymates())
         remember_game_partymates(self.mayhem(2, START + 1000000), live=True)
         self.assertFalse(load_partymates())
-        with patch("bot_app.announce.ddragon.catalog", return_value=None):
+        with patch("bot_app.announce_formatting.ddragon.catalog", return_value=None):
             announce.format_live_game(self.mayhem(3, START + 2000000),
                                       [TrackedPlayer("a", "Alice#NA1")])
         self.assertEqual(set(load_partymates()), {"a", "b"})
@@ -158,7 +158,7 @@ class PremadeTests(unittest.TestCase):
 
     def test_completed_views_never_admit_new_partymates(self):
         self.seed(3)
-        with patch("bot_app.announce.ddragon.catalog", return_value=None):
+        with patch("bot_app.announce_formatting.ddragon.catalog", return_value=None):
             announce.format_match(completed(), [TrackedPlayer("a", "Alice#NA1")])
         self.assertFalse(load_partymates())
 
@@ -184,7 +184,7 @@ class PremadeTests(unittest.TestCase):
     def test_storage_failure_does_not_break_announcement(self):
         self.seed()
         with patch("bot_app.premades.remember_partymates", side_effect=OSError("read only")):
-            with patch("bot_app.announce.ddragon.catalog", return_value=None):
+            with patch("bot_app.announce_formatting.ddragon.catalog", return_value=None):
                 result = announce.format_live_game(as_live(completed()), [TrackedPlayer("a", "Alice#NA1")])
             self.assertIsNotNone(result)
 

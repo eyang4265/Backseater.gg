@@ -70,6 +70,21 @@ class MatchCacheTests(unittest.TestCase):
             self.assertTrue(cache.put_timeline("NA1_1", timeline))
             self.assertEqual(cache.get_timeline("NA1_1"), timeline)
 
+    def test_another_matchs_data_is_never_saved(self) -> None:
+        """A game saved under a second ID would count twice in shared records."""
+        cache = MatchCache(":memory:")
+        match = {"metadata": {"matchId": "NA1_1"}, **_payload()}
+        timeline = {"metadata": {"matchId": "NA1_1"}, "info": {"frames": [{"timestamp": 0}]}}
+        self.assertTrue(cache.put("NA1_1", "NA1", match))
+        self.assertTrue(cache.put_timeline("NA1_1", timeline))
+        for match_id in ("NA1_1#a", "NA1_1?x", "NA1_1/", "NA1_1%23a", "na1_1", "NA1_2"):
+            with self.subTest(match_id=match_id), self.assertLogs("bot_app.match_cache", "WARNING"):
+                self.assertFalse(cache.put(match_id, "NA1", match))
+                self.assertFalse(cache.put_timeline(match_id, timeline))
+                self.assertIsNone(cache.get(match_id))
+                self.assertIsNone(cache.get_timeline(match_id))
+        self.assertEqual(cache.duo_record("a", "b"), (1, 1))
+
     def test_component_state_upserts_without_rewriting_other_records(self) -> None:
         """Incremental component persistence retains and updates each message."""
         with TemporaryDirectory() as directory:
@@ -122,13 +137,36 @@ class MatchCacheTests(unittest.TestCase):
             cache.remember_embed_button_state(999, 1, "match", {})
             self.assertEqual(len(cache.load_embed_button_states()), 511)
 
+    def test_component_states_filter_by_kind(self) -> None:
+        """A kind filter uses its index and leaves the unfiltered order alone."""
+        with TemporaryDirectory() as directory:
+            cache = MatchCache(Path(directory) / "matches.sqlite")
+            self.assertFalse(cache.has_embed_button_states())
+            for message_id, kind in ((3, "match"), (2, "live_game"), (1, "champstats")):
+                cache.remember_embed_button_state(message_id, 1, kind, {})
+            self.assertTrue(cache.has_embed_button_states())
+
+            def ids(kinds=None):
+                return [row["message_id"] for row in cache.load_embed_button_states(kinds)]
+
+            self.assertEqual(ids(), [3, 2, 1])
+            self.assertEqual(ids(("live_game",)), [2])
+            self.assertEqual(ids(("live_game", "match")), [3, 2])
+            self.assertEqual(ids(()), [])
+            with cache._database() as db:
+                plan = db.execute(
+                    "EXPLAIN QUERY PLAN SELECT payload FROM embed_button_states"
+                    " WHERE kind IN ('live_game') ORDER BY updated_at"
+                ).fetchall()
+            self.assertIn("embed_button_states_kind", plan[0]["detail"])
+
     def test_prune_retains_old_matches(self) -> None:
         """Old matches and timelines survive legacy maintenance calls."""
         with TemporaryDirectory() as directory:
             cache = MatchCache(Path(directory) / "matches.sqlite")
             cache.put("old", "NA1", _payload(end=1))
             cache.put("new", "NA1", _payload())
-            cache.put_timeline("old", {"info": {"frames": []}})
+            cache.put_timeline("old", {"info": {"frames": [{}]}})
             self.assertEqual(cache.prune(older_than_days=180), 0)
             self.assertIsNotNone(cache.get("old"))
             self.assertIsNotNone(cache.get_timeline("old"))

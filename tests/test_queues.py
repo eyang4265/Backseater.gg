@@ -1,4 +1,4 @@
-"""Curated current-game-mode allowlist backing /matchhistory's game_mode filter."""
+"""Curated current-game-mode allowlist backing /match-history's game_mode filter."""
 
 import unittest
 from unittest.mock import patch

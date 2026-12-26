@@ -111,11 +111,89 @@ The committed `requirements.txt` is the locked production/test dependency set fo
 
 Runtime secrets and state are deliberately not stored in Git.
 
-- Secrets: `json/secrets.json` (create from `json/secrets.example.json` if a fresh setup genuinely requires it).
-- Runtime data: `data/` by default; `VIBECODE_DATA_DIR` can override the directory.
-- Runtime state includes tracked accounts, poller state, caches, and SQLite databases.
+- **Keys:** the Discord token and the Riot and TFT API keys are in `/etc/backseater/credentials`, one file each: `discord_token`, `riot_api_key` and `tft_api_key`. Only root can read them. systemd passes them to the bot through `deploy/security.conf`, installed as `/etc/systemd/system/discord-bot.service.d/security.conf`.
+- **Other settings:** `json/secrets.json` holds the remaining settings, such as the owner ID, server IDs and announcement channel. `json/secrets.example.json` lists them. On production, leave the three keys out of this file.
+- **Runtime data:** `data/` by default; `VIBECODE_DATA_DIR` can override the directory. It holds JSON state (tracked accounts, poller state, recaps) and SQLite databases:
+  - `season26matches.sqlite`: saved games for the 2026 season. Each new season gets its own file, such as `season27matches.sqlite`, created automatically.
+  - `deliveries.sqlite`: the record of automatic posts.
 
-Do not overwrite existing production secrets or data when restoring the laptop connection. If the VM itself has been rebuilt and these files are missing, recover them from the authorized secure backup/source and restore correct ownership and permissions. Never put tokens, API keys, account databases, or backups in Git.
+Do not overwrite existing production keys, settings or data when restoring the laptop connection. Never put tokens, API keys, account databases, or backups in Git.
+
+### Backups
+
+`backseater-backup.timer` runs `scripts/backup.py` every day at 13:30 UTC and keeps the newest seven backups in `/var/lib/backseater-backups`. Each backup is a folder named by its UTC time, containing:
+
+- one `*.sqlite.gz` for each database in `data/`
+- `state.tar.gz`, with the other files in `data/`
+
+Check that backups are running:
+
+```sh
+systemctl list-timers backseater-backup.timer --no-pager
+sudo journalctl -u backseater-backup.service -n 20 --no-pager
+ls -l /var/lib/backseater-backups
+```
+
+Two limits to know about:
+
+- The backups are on the same VM as the bot. If the VM or its disk is lost, they are lost too, unless you have copied them somewhere else.
+- They do not include the keys or `json/secrets.json`. If those are lost, create a new Discord token and new Riot API keys on their developer sites, and fill in the other settings again from the example file.
+
+### Restore the data
+
+These steps follow from what the backup contains; a full restore has not been rehearsed. They keep the current data until you delete it yourself. Run them as the user the bot runs as.
+
+1. Stop the bot, and check that no other copy is running:
+
+   ```sh
+   sudo systemctl stop discord-bot.service
+   pgrep -af 'python3 main.py'
+   ```
+
+2. Choose a backup folder, and move the current data aside:
+
+   ```sh
+   cd /opt/discord-bot
+   ls /var/lib/backseater-backups
+   BACKUP=/var/lib/backseater-backups/<BACKUP_FOLDER>
+   mv data "$HOME/data.before-restore-$(date -u +%Y%m%dT%H%M%SZ)"
+   mkdir -m 700 data
+   ```
+
+3. Unpack the state files and every database:
+
+   ```sh
+   umask 077
+   tar -xzf "$BACKUP/state.tar.gz" -C data
+   for file in "$BACKUP"/*.sqlite.gz; do
+     gunzip -c "$file" > "data/$(basename "$file" .gz)"
+   done
+   ```
+
+4. Backups made before the season files were introduced hold `matches.sqlite.gz` instead of `season26matches.sqlite.gz`. For one of those, rename the unpacked file:
+
+   ```sh
+   mv data/matches.sqlite data/season26matches.sqlite
+   ```
+
+5. Start the bot and check its logs, as in section 6.
+
+The old data stays in the `data.before-restore-…` folder in your home directory on the VM. Delete it only once you are sure you don't need it.
+
+### Rebuild the services on a new VM
+
+`deploy/` holds `security.conf` and the two backup units. The main `discord-bot.service` unit is not in the repository. It runs `/usr/bin/python3 main.py` in `/opt/discord-bot` as the bot's own user, restarts on failure, and starts at boot.
+
+1. Create the three key files in `/etc/backseater/credentials`, with the folder and files readable only by root.
+2. Create `json/secrets.json` from `json/secrets.example.json`, without the three keys.
+3. Install `deploy/security.conf` at the path above, and `deploy/backseater-backup.service` and `deploy/backseater-backup.timer` in `/etc/systemd/system/`. The backup unit names the user it runs as; change it if the bot's user is different.
+4. Load and enable them:
+
+   ```sh
+   sudo systemctl daemon-reload
+   sudo systemctl enable discord-bot.service
+   sudo systemctl enable --now backseater-backup.timer
+   ```
 
 ## 6. Normal development and deployment workflow
 
@@ -164,5 +242,5 @@ The following values are intentionally not guessed. Add them after verifying the
 - Authorized key's local filename and fingerprint (never the private key contents).
 - VM operating-system release.
 - SSH host-key fingerprint and a trusted place to verify it.
-- Backup/restore location and procedure for `json/secrets.json` and `data/`.
-
+- A place outside the VM for copies of the backups, the keys and `json/secrets.json`.
+- The full `discord-bot.service` unit.

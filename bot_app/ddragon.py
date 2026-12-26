@@ -19,6 +19,7 @@ from typing import Any, Iterable
 import requests
 
 LOGGER = logging.getLogger(__name__)
+_session = requests.Session()
 
 _VERSIONS_URL = "https://ddragon.leagueoflegends.com/api/versions.json"
 _CDN = "https://ddragon.leagueoflegends.com/cdn"
@@ -90,6 +91,16 @@ def normalize(text: str) -> str:
     return _NORMALIZE_RE.sub("", text.lower())
 
 
+# Display names whose Match-V5 ``championName`` differs by more than spacing or punctuation.
+_SAVED_NAMES = {"wukong": "monkeyking", "nunuwillump": "nunu", "renataglasc": "renata"}
+
+
+def champion_key(name: object) -> str:
+    """Give a champion's display name and saved match name the same lower-case key."""
+    key = normalize(str(name or ""))
+    return _SAVED_NAMES.get(key, key)
+
+
 @dataclass(frozen=True)
 class Champion:
     key: int
@@ -141,10 +152,6 @@ class ChampionCatalog:
             return self._by_key.get(int(champion_key))
         except (TypeError, ValueError):
             return None
-
-    def by_internal_id(self, internal_id: str | None) -> Champion | None:
-        """Handle internal id."""
-        return self._by_internal_id.get(internal_id) if internal_id else None
 
     def by_query(self, text: str | None) -> Champion | None:
         """Resolve free-typed user input to a champion, or None."""
@@ -261,7 +268,7 @@ class _CatalogLoader:
     def _fetch_version() -> str | None:
         """Fetch version."""
         try:
-            response = requests.get(_VERSIONS_URL, timeout=_TIMEOUT)
+            response = _session.get(_VERSIONS_URL, timeout=_TIMEOUT)
             response.raise_for_status()
             version = response.json()[0]
             LOGGER.debug("Fetched current League version: %s", version)
@@ -282,7 +289,7 @@ class _CatalogLoader:
         url = f"{_CDN}/{version}/data/en_US/champion.json"
         for attempt in range(_FETCH_ATTEMPTS):
             try:
-                response = requests.get(url, timeout=_TIMEOUT)
+                response = _session.get(url, timeout=_TIMEOUT)
                 response.raise_for_status()
                 return response.json()
             except (requests.RequestException, ValueError) as error:
@@ -339,7 +346,7 @@ def recent_patch_prefixes(count: int = 6) -> tuple[str, ...]:
         if _PATCH_WINDOW and now - _PATCH_WINDOW_CHECKED_AT < _REFRESH_SECONDS:
             return _PATCH_WINDOW[:count]
     try:
-        response = requests.get(_VERSIONS_URL, timeout=_TIMEOUT)
+        response = _session.get(_VERSIONS_URL, timeout=_TIMEOUT)
         response.raise_for_status()
         versions = response.json()
         prefixes: list[str] = []
@@ -378,13 +385,6 @@ def champion_internal_id(
     return champion.internal_id if champion else default
 
 
-def champion_key_for_name(text: str | None) -> int | None:
-    """Numeric key for user-typed input, tolerating punctuation and nicknames."""
-    active = catalog()
-    champion = active.by_query(text) if active else None
-    return champion.key if champion else None
-
-
 def champion_tags_by_internal_id() -> dict[str, tuple[str, ...]]:
     """Handle tags by internal id."""
     active = catalog()
@@ -411,7 +411,7 @@ def map_image(map_id: int | None, version: str | None = None) -> bytes | None:
     url = f"{_CDN}/{version}/img/map/map{map_id}.png"
     LOGGER.debug("Fetching map art %s", url)
     try:
-        response = requests.get(url, timeout=_TIMEOUT)
+        response = _session.get(url, timeout=_TIMEOUT)
         response.raise_for_status()
     except requests.RequestException as error:
         LOGGER.warning("Could not fetch map art %s: %s", url, error)
@@ -444,7 +444,7 @@ def _asset_name_map(cache_key: str, url: str, builder: Any) -> dict[str, str]:
             return cached
         LOGGER.debug("Asset name cache miss: %s, fetching %s", cache_key, url)
         try:
-            response = requests.get(url, timeout=_TIMEOUT)
+            response = _session.get(url, timeout=_TIMEOUT)
             response.raise_for_status()
             mapping = builder(response.json())
         except (requests.RequestException, ValueError, KeyError, TypeError) as error:
@@ -524,18 +524,3 @@ def rune_name(rune_id: int | str | None) -> str | None:
 
     names = _asset_name_map(f"runes:{version}", f"{_CDN}/{version}/data/en_US/runesReforged.json", build)
     return names.get(str(rune_id))
-
-
-def summoner_spell_name(spell_id: int | str | None) -> str | None:
-    """Display name for a numeric summoner-spell key (e.g. 4 → "Flash")."""
-    version = current_version()
-    if spell_id is None or not version:
-        return None
-    names = _asset_name_map(
-        f"summoners:{version}",
-        f"{_CDN}/{version}/data/en_US/summoner.json",
-        lambda payload: {
-            entry["key"]: entry["name"] for entry in payload["data"].values() if "key" in entry
-        },
-    )
-    return names.get(str(spell_id))

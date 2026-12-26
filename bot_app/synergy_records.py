@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass
 
+from .history import player_result
 from .queues import ARENA_QUEUE_IDS, QUEUE_NAMES, queue_name
 
 ROLE_NAMES = {"TOP": "Top", "JUNGLE": "Jungle", "MIDDLE": "Mid", "BOTTOM": "ADC", "UTILITY": "Support"}
@@ -19,12 +20,14 @@ class SynergyRecord:
 
 
 def aggregate_synergies(matches, puuid, known_puuids, game_mode=None,
-                        breakdown="Champions", min_games=3, teammate=None, size=None):
+                        breakdown="Champions", min_games=3, teammate=None, size=None,
+                        remake_lp=None):
     """Count exact known groups of two to five, keeping identity and queue.
 
     Larger rosters never contribute smaller subsets. A teammate filter requires
     that identity within the whole group. Missing picks exclude that lineup.
     Observed records establish neither causal synergy nor premade membership.
+    ``remake_lp`` holds the player's recorded LP by match ID, which decides remakes.
     """
     groups, seen = {}, set()
     known = set(known_puuids) | {puuid}
@@ -40,10 +43,13 @@ def aggregate_synergies(matches, puuid, known_puuids, game_mode=None,
         if game_mode and game_mode.casefold() not in queue_name(queue).casefold():
             continue
         participants = info.get("participants", [])
-        if info.get("resultUnavailable") or any(p.get("gameEndedInEarlySurrender") for p in participants):
+        if info.get("resultUnavailable"):
             continue
         player = next((p for p in participants if p.get("puuid") == puuid), None)
         if player is None or player.get("teamId") not in (100, 200):
+            continue
+        result = player_result(info, player, (remake_lp or {}).get(match_id))
+        if result is None:
             continue
         team = [p for p in participants if p.get("teamId") == player["teamId"]]
         if len(team) != 5 or len({p.get("puuid") for p in team}) != 5:
@@ -67,7 +73,7 @@ def aggregate_synergies(matches, puuid, known_puuids, game_mode=None,
         key = (roster, queue, picks)
         row = groups.setdefault(key, SynergyRecord(*key))
         row.games += 1
-        row.wins += int(player["win"])
+        row.wins += int(result)
     return sorted((r for r in groups.values() if r.games >= min_games),
                   key=lambda r: (-r.wins / r.games, -r.games, r.roster,
                                  r.queue_id, r.picks))

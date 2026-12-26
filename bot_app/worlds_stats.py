@@ -10,7 +10,7 @@ import discord
 from .charts import build_worlds_damage_share_chart
 from .config import DATA_DIR
 from .lolesports import EsportsUnavailable, fetch_game_stats
-from .store import read_json, write_json
+from .store import read_cache_json, write_json
 from .worlds import announcement, team_label
 from .emoji import champion_emoji
 from .worlds_player_names import player_name
@@ -73,7 +73,7 @@ def parse_final_stats(window, details, series, game):
 def load_saved_stats(series, game):
     """Read a previously validated game snapshot without network requests."""
     path = CACHE_DIR / (game["id"] + ".json")
-    cached = read_json(path, None)
+    cached = read_cache_json(path, None)
     if (isinstance(cached, dict) and cached.get("schema") == 1
             and cached.get("game_id") == game["id"] and cached.get("series_id") == series["id"]
             and {t["id"] for t in cached.get("teams", [])} == set(series["teams"])):

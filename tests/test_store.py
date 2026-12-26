@@ -1,7 +1,6 @@
 """Poller state: match-id retention and the legacy on-disk formats."""
 
 import unittest
-import sqlite3
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -26,8 +25,16 @@ from bot_app.store import (
     save_live_game_state,
     league_state_transaction,
 )
-from bot_app.config import migrate_legacy_runtime_file, migrate_legacy_sqlite_file
-from tests.support import temporary_state
+from bot_app import state_files
+from bot_app.config import migrate_legacy_runtime_file
+
+from tests.support import patch_all, temporary_state
+
+
+class TestStateIsolationTests(unittest.TestCase):
+    def test_tests_never_copy_the_real_legacy_state(self):
+        """A live checkout keeps old copies of real state in json/."""
+        self.assertEqual(state_files._LEGACY_RUNTIME_PATHS, {})
 
 
 class RuntimeStorageTests(unittest.TestCase):
@@ -65,25 +72,6 @@ class RuntimeStorageTests(unittest.TestCase):
             migrate_legacy_runtime_file(target, legacy)
 
             self.assertEqual(target.read_text(encoding="utf-8"), "new")
-
-    def test_sqlite_migration_uses_a_consistent_backup(self) -> None:
-        """Database migration copies committed rows through SQLite itself."""
-        with TemporaryDirectory() as directory:
-            root = Path(directory)
-            legacy = root / "json" / "state.sqlite"
-            target = root / "data" / "state.sqlite"
-            legacy.parent.mkdir()
-            with sqlite3.connect(str(legacy)) as database:
-                database.execute("CREATE TABLE state (value TEXT NOT NULL)")
-                database.execute("INSERT INTO state VALUES ('kept')")
-
-            migrate_legacy_sqlite_file(target, legacy)
-
-            with sqlite3.connect(str(target)) as database:
-                self.assertEqual(
-                    database.execute("SELECT value FROM state").fetchone()[0],
-                    "kept",
-                )
 
     def test_league_state_transactions_do_not_overlap(self) -> None:
         """Concurrent pollers cannot commit stale League state snapshots."""
@@ -123,13 +111,26 @@ class ComponentStateMigrationTests(unittest.TestCase):
         }
         cache = Mock()
         cache.load_embed_button_states.side_effect = [[], [state]]
+        cache.has_embed_button_states.return_value = False
         cache.import_embed_button_states.return_value = 1
         with (
             patch("bot_app.match_cache.get_match_cache", return_value=cache),
-            patch("bot_app.store.read_json", return_value=[state]),
+            patch_all("read_json", ("state_files", "store_accounts", "store_tracker", "store_live", "store"), return_value=[state]),
         ):
             self.assertEqual(load_embed_button_states(), [state])
         cache.import_embed_button_states.assert_called_once_with([state])
+
+    def test_empty_filter_result_does_not_reimport_the_legacy_file(self) -> None:
+        """Having no saved live games must not reread the legacy JSON every poll."""
+        cache = Mock()
+        cache.load_embed_button_states.return_value = []
+        cache.has_embed_button_states.return_value = True
+        with (
+            patch("bot_app.match_cache.get_match_cache", return_value=cache),
+            patch_all("read_json", ("state_files", "store_accounts", "store_tracker", "store_live", "store")) as read,
+        ):
+            self.assertEqual(load_embed_button_states(kinds=("live_game",)), [])
+        read.assert_not_called()
 
 
 class DedupeTailTests(unittest.TestCase):
@@ -227,7 +228,7 @@ class LiveGameStateTests(unittest.TestCase):
 
         with (
             TemporaryDirectory() as directory,
-            patch("bot_app.store.LIVE_GAME_STATE_PATH", Path(directory) / "live.json"),
+            patch_all("LIVE_GAME_STATE_PATH", ("state_files", "store_live"), Path(directory) / "live.json"),
         ):
             save_live_game_state({"123": "NA1:456"})
             self.assertEqual(load_live_game_state(), {"123": "NA1:456"})
@@ -242,8 +243,8 @@ class LiveGameMessageRecordTests(unittest.TestCase):
 
         with (
             TemporaryDirectory() as directory,
-            patch(
-                "bot_app.store.LIVE_GAME_MESSAGE_PATH",
+            patch_all(
+                "LIVE_GAME_MESSAGE_PATH", ("state_files", "store_live"),
                 Path(directory) / "live_messages.json",
             ),
         ):
@@ -275,8 +276,8 @@ class LiveGameMessageRecordTests(unittest.TestCase):
             "highlight_puuids": ["p1"],
             "game_type": "lol",
         }
-        with TemporaryDirectory() as directory, patch(
-            "bot_app.store.LIVE_GAME_SNAPSHOT_PATH",
+        with TemporaryDirectory() as directory, patch_all(
+            "LIVE_GAME_SNAPSHOT_PATH", ("state_files", "store_live"),
             Path(directory) / "live_snapshots.json",
         ):
             remember_live_game_snapshot("NA1:123", payload)
@@ -286,6 +287,33 @@ class LiveGameMessageRecordTests(unittest.TestCase):
                 pop_live_game_snapshots(["NA1:123"]), {"NA1:123": payload}
             )
             self.assertEqual(load_live_game_snapshots(), {})
+
+
+class RankHistoryRecordTests(unittest.TestCase):
+    """Rank points keep the season record from the time of the game."""
+
+    def test_record_round_trips_beside_older_entries(self) -> None:
+        from bot_app.ranks import RankSnapshot
+        from bot_app.store import PlayerState, load_tracker_state, save_tracker_state
+        from tests.support import temporary_state
+
+        old = {"t": 1, "v": 1700, "d": 20, "m": "NA1_1", "s": "NA1_1", "w": True,
+               "promotion": False, "demotion": False}
+        state = PlayerState(history={440: [dict(old)]})
+        for match_id, wins, losses in (("NA1_2", 11, 9), ("NA1_3", 0, 0)):
+            state.record_rank(
+                440, RankSnapshot("PLATINUM", "III", 47, wins=wins, losses=losses),
+                match_id=match_id, won=True, timestamp=2,
+            )
+        with temporary_state():
+            save_tracker_state({"1": state, "teammate:p2": state})
+            loaded = load_tracker_state()
+        for key in ("1", "teammate:p2"):
+            first, second, third = loaded[key].history[440]
+            self.assertEqual(first, old)
+            self.assertEqual((second["wins"], second["games"]), (11, 20))
+            self.assertNotIn("wins", third)
+            self.assertNotIn("games", third)
 
 
 if __name__ == "__main__":

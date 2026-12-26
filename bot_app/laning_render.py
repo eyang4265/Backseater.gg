@@ -1,4 +1,4 @@
-"""Shared laning-phase comparison rendering, used by the ``/laning`` command.
+"""Shared laning-phase comparison rendering, used by the ``/lane-compare`` command.
 
 Mirrors :mod:`bot_app.jungle_proximity_render`'s embed and chart shape:
 metrics (Gold/XP) stand in for lanes, and You/Opponent stand in for the two

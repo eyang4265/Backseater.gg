@@ -11,6 +11,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Any
 
+from .history import is_remake
 from .match_cache import get_match_cache
 from .positions import POSITION_LABELS, ROLE_ORDER
 from .queues import RANKED_QUEUE_IDS
@@ -28,7 +29,7 @@ def ranked_role_labels(info: dict[str, Any]) -> dict[tuple[int, int], str]:
     if info.get("queueId") not in RANKED_QUEUE_IDS or not info.get("gameEndTimestamp"):
         return {}
     participants = info.get("participants") or []
-    if len(participants) != 10 or any(p.get("gameEndedInEarlySurrender") for p in participants):
+    if len(participants) != 10 or is_remake(info):
         return {}
     labels = {}
     for team_id in _TEAM_IDS:

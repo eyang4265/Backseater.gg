@@ -7,6 +7,7 @@ from datetime import datetime, timedelta, timezone
 from functools import lru_cache
 from urllib.parse import urlsplit, urlunsplit
 
+_session = requests.Session()
 WORLDS_URL = "https://lolesports.com/en-US/leagues/worlds"
 LIVE_URL = "https://lolesports.com/api/gql"
 # homeEvents operation ID from the public site's persisted-query manifest.
@@ -25,7 +26,7 @@ def fetch_game_stats(game_id, starting_time):
     try:
         payloads = []
         for kind in ("window", "details"):
-            response = requests.get(f"{STATS_URL}/{kind}/{game_id}",
+            response = _session.get(f"{STATS_URL}/{kind}/{game_id}",
                                     params={"startingTime": starting_time}, timeout=(3, 8))
             response.raise_for_status()
             payloads.append(response.json())
@@ -41,7 +42,7 @@ def fetch_team_logo(url):
     if parts.hostname not in {"static.lolesports.com", "am-a.akamaihd.net", "cmsassets.rgpub.io"}:
         return None
     try:
-        response = requests.get(urlunsplit(("https", parts.netloc, parts.path, parts.query, "")),
+        response = _session.get(urlunsplit(("https", parts.netloc, parts.path, parts.query, "")),
                                 timeout=(3, 5), allow_redirects=False)
         response.raise_for_status()
         if response.status_code != 200 or len(response.content) > 2_000_000:
@@ -60,7 +61,7 @@ def fetch_worlds_page():
     fail closed rather than silently treating a missing live series as ended.
     """
     try:
-        response = requests.get(WORLDS_URL, timeout=(5, 20), headers={"Cache-Control": "no-cache"})
+        response = _session.get(WORLDS_URL, timeout=(5, 20), headers={"Cache-Control": "no-cache"})
         response.raise_for_status()
         page = response.text
         now = datetime.fromtimestamp(time.time(), timezone.utc)
@@ -69,7 +70,7 @@ def fetch_worlds_page():
                      "eventDateStart": (now - timedelta(days=2)).strftime("%Y-%m-%dT00:00:00.000Z"),
                      "eventDateEnd": (now + timedelta(days=1)).strftime("%Y-%m-%dT23:59:59.999Z")}
         extensions = {"persistedQuery": {"version": 1, "sha256Hash": LIVE_QUERY_ID}}
-        live = requests.get(LIVE_URL, params={"operationName": "homeEvents",
+        live = _session.get(LIVE_URL, params={"operationName": "homeEvents",
                             "variables": json.dumps(variables, separators=(",", ":")),
                             "extensions": json.dumps(extensions, separators=(",", ":")),
                             "_refresh": str(int(time.time() // 60))},
@@ -96,7 +97,7 @@ def fetch_worlds_year(year):
                      "eventDateStart": start.isoformat(timespec="milliseconds").replace("+00:00", "Z"),
                      "eventDateEnd": (end - timedelta(milliseconds=1)).isoformat(timespec="milliseconds").replace("+00:00", "Z")}
         try:
-            response = requests.get(LIVE_URL, params={"operationName": "homeEvents",
+            response = _session.get(LIVE_URL, params={"operationName": "homeEvents",
                                     "variables": json.dumps(variables, separators=(",", ":")),
                                     "extensions": json.dumps(extensions, separators=(",", ":")),
                                     "_refresh": str(int(time.time() // 3600))},

@@ -2,9 +2,11 @@
 
 import asyncio
 import io
+import re
 import unittest
 from itertools import product
 from unittest.mock import AsyncMock, Mock, patch
+from urllib.parse import quote
 
 import discord
 
@@ -34,11 +36,200 @@ from bot_app.announce import (
     MatchAnnouncementView,
 )
 from bot_app.ranks import RankSnapshot
-from bot_app.store import Account
+from bot_app.store import Account, PlayerState
 from bot_app.queues import FLEX_QUEUE_ID, SOLO_QUEUE_ID
 from bot_app.rating import PlayerRating, RatingBuckets
 from bot_app.render import TeamColumns
 from bot_app.riot import RiotAPIError
+
+from tests.support import patch_all
+
+
+class CompletedSummaryTests(unittest.IsolatedAsyncioTestCase):
+    """The tracked-player lines above the completed-match team columns."""
+
+    ROLES = ("TOP", "JUNGLE", "MIDDLE", "BOTTOM", "UTILITY")
+    SHUFFLED = ("UTILITY", "MIDDLE", "TOP", "BOTTOM", "JUNGLE")
+
+    def setUp(self) -> None:
+        for name, value in (
+            ("bot_app.announce_formatting.ddragon.catalog", None),
+            ("bot_app.render_details.ddragon.champion_tags_by_internal_id", {}),
+            ("bot_app.announce_formatting.remember_game_partymates", None),
+            ("bot_app.announce_formatting.streak_marker", ""),
+        ):
+            patcher = patch(name, return_value=value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def _match(self, queue_id=420, *, roles=True, red=()):
+        """A finished game whose participants are named after their roles."""
+        return {"info": {
+            "gameEndTimestamp": 1_700_000_000_000, "gameDuration": 1500,
+            "queueId": queue_id, "platformId": "NA1",
+            "participants": [{
+                "puuid": role, "teamId": 200 if role in red else 100, "win": role not in red,
+                "championName": "Ahri", "championId": 103,
+                "kills": 5, "deaths": 2, "assists": 6,
+                "pentaKills": int(role == "MIDDLE"),
+                "teamPosition": role if roles else "",
+                "individualPosition": role if roles else "Invalid",
+            } for role in self.ROLES],
+        }}
+
+    def _lines(self, match):
+        players = [
+            TrackedPlayer(role, f"{role}#NA1", "NA1", rank=RankSnapshot("GOLD", "II", 37), lp_change="+25 LP")
+            for role in self.SHUFFLED
+        ]
+        return format_match(match, players).text.splitlines()[1:]
+
+    def _order(self, lines):
+        return tuple(next(role for role in self.ROLES if f"[{role}]" in line) for line in lines)
+
+    def test_players_follow_role_order_without_kda(self) -> None:
+        lines = self._lines(self._match())
+        self.assertEqual(self._order(lines), self.ROLES)
+        for role, line in zip(self.ROLES, lines):
+            self.assertNotIn("5/2/6", line)
+            self.assertRegex(line, r"\) 🖐️ \| Gold II" if role == "MIDDLE" else r"\) \| Gold II")
+            self.assertTrue(line.endswith(" | +25 LP"))
+
+    def test_opposing_players_keep_their_result_labels(self) -> None:
+        lines = self._lines(self._match(red=("TOP", "BOTTOM")))
+        self.assertEqual(self._order(lines), self.ROLES)
+        for role, line in zip(self.ROLES, lines):
+            self.assertTrue(line.startswith("**Defeat** — " if role in ("TOP", "BOTTOM") else "**Victory** — "))
+
+    def test_modes_without_roles_keep_the_given_order(self) -> None:
+        for queue_id in (450, 2400, 1750):
+            with self.subTest(queue_id=queue_id):
+                self.assertEqual(self._order(self._lines(self._match(queue_id, roles=False))), self.SHUFFLED)
+
+    def _saved_lines(self, state, *, players=None, key="1", queue_id=440):
+        """Summary lines for ``/match``-style players with no rank supplied."""
+        match = self._match(queue_id)
+        match["metadata"] = {"matchId": "NA1_5"}
+        accounts = {"1": Account("1", "TOP", "NA1", "TOP#NA1")} if key == "1" else {}
+        with patch_all("load_accounts", ("announce_formatting", "announce"), return_value=accounts), \
+                patch("bot_app.announce_formatting.load_tracker_state", return_value={key: state}):
+            players = players or [TrackedPlayer("TOP", "TOP#NA1", "NA1")]
+            announcement = format_match(match, players)
+        return announcement, announcement.text.splitlines()[1]
+
+    def _state(self, *entries, rank=RankSnapshot("PLATINUM", "III", 72, wins=56, losses=44)):
+        return PlayerState(ranks={440: rank}, history={440: list(entries)})
+
+    def test_missing_standings_come_from_the_saved_match(self) -> None:
+        """/match supplies no rank, so the line uses what was recorded for that game."""
+        entry = {"m": "NA1_5", "s": "NA1_5", "v": 1772, "d": 25}
+        for key in ("1", "teammate:TOP"):
+            with self.subTest(key=key):
+                announcement, line = self._saved_lines(self._state(entry), key=key)
+                self.assertRegex(line, r"Plat III \(72 LP\) · 56% \| \+25 LP$")
+                self.assertEqual(announcement.lp_changes, {"TOP": "+25 LP"})
+
+    def test_older_matches_show_their_own_rank_without_a_win_rate(self) -> None:
+        old = {"m": "NA1_5", "s": "NA1_5", "v": 1747, "d": -15}
+        _, line = self._saved_lines(self._state(old, {"m": "NA1_6", "s": "NA1_6", "v": 1772, "d": 25}))
+        self.assertRegex(line, r"Plat III \(47 LP\) \| -15 LP$")
+
+    def test_older_matches_show_their_own_saved_win_rate(self) -> None:
+        old = {"m": "NA1_5", "s": "NA1_5", "v": 1747, "d": -15, "wins": 11, "games": 20}
+        new = {"m": "NA1_6", "s": "NA1_6", "v": 1772, "d": 25, "wins": 56, "games": 100}
+        for key in ("1", "teammate:TOP"):
+            _, line = self._saved_lines(self._state(old, new), key=key)
+            self.assertRegex(line, r"Plat III \(47 LP\) · 55% \| -15 LP$")
+        for wins, games in ((0, 0), (5, 3), (None, 20), ("11", "20"), (-1, 4)):
+            with self.subTest(wins=wins, games=games):
+                _, line = self._saved_lines(self._state({**old, "wins": wins, "games": games}, new))
+                self.assertRegex(line, r"Plat III \(47 LP\) \| -15 LP$")
+
+    def test_nothing_is_invented_without_saved_evidence(self) -> None:
+        other = {"m": "NA1_6", "s": "NA1_6", "v": 1772, "d": 25}
+        batch = {"m": None, "s": "NA1_5", "v": 1772, "d": None}
+        apex = {"m": "NA1_5", "s": "NA1_5", "v": 9000, "d": 20}
+        self.assertNotIn(" | ", self._saved_lines(self._state(other))[1])
+        self.assertRegex(self._saved_lines(self._state(batch))[1], r"\| [^|]*Plat III \(72 LP\) · 56%$")
+        self.assertRegex(self._saved_lines(self._state(apex, other))[1], r"\) \| \+20 LP$")
+        self.assertNotIn(" | ", self._saved_lines(self._state(other), queue_id=400)[1])
+
+    def test_supplied_standings_are_never_replaced(self) -> None:
+        entry = {"m": "NA1_5", "s": "NA1_5", "v": 1772, "d": 25}
+        given = TrackedPlayer("TOP", "TOP#NA1", "NA1", rank=RankSnapshot("GOLD", "II", 37))
+        missing = TrackedPlayer("JUNGLE", "JUNGLE#NA1", "NA1")
+        _, line = self._saved_lines(self._state(entry), players=[given, missing])
+        self.assertRegex(line, r"Gold II \(37 LP\)$")
+
+    def _fitted(self, players, **changes):
+        """Summary lines, without link targets, for ``(riot_id, rank, lp_change)`` rows."""
+        match = self._match()
+        for participant in match["info"]["participants"]:
+            participant["pentaKills"] = 0
+            participant.update(changes)
+        tracked = [
+            TrackedPlayer(role, riot_id, "NA1", rank=rank, lp_change=lp)
+            for role, (riot_id, rank, lp) in zip(self.ROLES, players)
+        ]
+        markers = {"TOP": " 🎉", "MIDDLE": " 🎉"}
+        with patch("bot_app.announce_formatting._rank_change_markers", return_value=markers), \
+                patch("bot_app.announce_formatting.emoji_lookup.champion_emoji", return_value="<:champ:1>"), \
+                patch("bot_app.render_text.emoji_lookup.rank_emoji", return_value="<:rank:2>"):
+            text = format_match(match, tracked).text
+        lines = text.splitlines()[1:]
+        shown = [re.sub(r"\]\([^)]*\)", "", line).replace("<:champ:1> [", "").replace("<:rank:2> ", "") for line in lines]
+        return shown, lines
+
+    GAME = (
+        ("SeaSaltCaramel#janna", RankSnapshot("DIAMOND", "IV", 22, 53, 47), "+24 LP"),
+        ("electriql#emsee", RankSnapshot("PLATINUM", "III", 72, 56, 44), "+25 LP"),
+        ("jisiyi2005#NA1", RankSnapshot("EMERALD", "III", 13, 51, 49), "+23 LP"),
+        ("PollosHermanos28#Rose1", RankSnapshot("SILVER", "IV", 61, 54, 46), "+30 LP"),
+        ("kiwizzz#green", RankSnapshot("SILVER", "III", 99, 48, 52), "+23 LP"),
+    )
+
+    def test_tags_are_dropped_but_links_keep_the_full_riot_id(self) -> None:
+        shown, lines = self._fitted(self.GAME)
+        self.assertEqual(shown, [
+            "SeaSaltCaramel 🎉 | Diamond IV (22 LP) · 53% | +24 LP",
+            "electriql | Plat III (72 LP) · 56% | +25 LP",
+            "jisiyi2005 🎉 | Em III (13 LP) · 51% | +23 LP",
+            "PollosHermanos28 | Silver IV (61 LP) · 54% | +30 LP",
+            "kiwizzz | Silver III (99 LP) · 48% | +23 LP",
+        ])
+        for (riot_id, _, _), line in zip(self.GAME, lines):
+            self.assertIn(riot_id.replace("#", "-"), line)
+
+    def test_short_lines_and_shared_names_never_show_tags(self) -> None:
+        twins = (("kiwizzz#one", *self.GAME[1][1:]), ("kiwizzz#two", *self.GAME[2][1:]))
+        shown, lines = self._fitted(twins)
+        self.assertEqual([line.split(" ")[0] for line in shown], ["kiwizzz", "kiwizzz"])
+        self.assertIn("kiwizzz-one", lines[0])
+        self.assertIn("kiwizzz-two", lines[1])
+
+    def test_widest_line_shortens_only_the_name(self) -> None:
+        name = "北區粉嶺米津玄師北區粉嶺米津玄師"
+        widest = (f"{name}#TW2", RankSnapshot("DIAMOND", "IV", 100, 9, 0), "+100 LP")
+        shown, lines = self._fitted((widest, self.GAME[1]), pentaKills=1)
+        self.assertEqual(shown[0], "北區粉嶺… 🖐️ 🎉 | Diamond IV (100 LP) · 100% | +100 LP")
+        self.assertTrue(shown[1].startswith("electriql 🖐️ | Plat III (72 LP)"))
+        self.assertIn(quote(name), lines[0])
+
+    def test_long_master_plus_line_keeps_its_four_digit_lp(self) -> None:
+        apex = ("PollosHermanos28#Rose1", RankSnapshot("CHALLENGER", "", 1234, 60, 40), "+24 LP")
+        shown, _ = self._fitted((apex,))
+        self.assertEqual(shown[0], "PollosHermano… 🎉 | Challenger (1234 LP) · 60% | +24 LP")
+
+    async def test_team_columns_share_the_order_and_keep_kda(self) -> None:
+        announcement = format_match(self._match(), [TrackedPlayer("TOP", "TOP#NA1", "NA1")])
+        lookup = lambda puuid, *_: Mock(riot_id=f"{puuid}#NA1", rank=None)
+        with patch("bot_app.render._lookup_player", side_effect=lookup):
+            embed, _ = await build_announcement_embed(
+                announcement, existing_chart_url="https://example.com/chart.png")
+        rows = embed.fields[0].value.splitlines()[:5]
+        for role, row in zip(self.ROLES, rows):
+            self.assertIn(role, row)
+            self.assertIn("(5/2/6)", row)
 
 
 class LiveDisplaySelectTests(unittest.IsolatedAsyncioTestCase):
@@ -57,7 +248,7 @@ class LiveDisplaySelectTests(unittest.IsolatedAsyncioTestCase):
             is_flex_lobby=False,
         )
         interaction = _select_with_value(select, "ranks")
-        with patch("bot_app.announce.build_live_game_embed", AsyncMock(return_value=discord.Embed())) as build:
+        with patch_all("build_live_game_embed", ("announce_views", "announce"), AsyncMock(return_value=discord.Embed())) as build:
             await select.callback(interaction)
 
         build.assert_awaited_once_with(
@@ -83,7 +274,7 @@ class LiveDisplaySelectTests(unittest.IsolatedAsyncioTestCase):
                              {"players", "flex_rank", "solo_rank", "mastery"})
             for value, rank in (("flex_rank", 440), ("solo_rank", 420)):
                 interaction = _select_with_value(select, value)
-                with patch("bot_app.announce.build_announcement_embed",
+                with patch_all("build_announcement_embed", ("announce_views", "announce"),
                            AsyncMock(return_value=(discord.Embed(), None))) as build:
                     await select.callback(interaction)
                 build.assert_awaited_once_with(finished, rank_queue_id=rank,
@@ -118,7 +309,7 @@ class LiveDisplaySelectTests(unittest.IsolatedAsyncioTestCase):
             is_flex_lobby=True,
         )
         interaction = _select_with_value(select, "solo_rank")
-        with patch("bot_app.announce.build_live_game_embed", AsyncMock(return_value=discord.Embed())) as build:
+        with patch_all("build_live_game_embed", ("announce_views", "announce"), AsyncMock(return_value=discord.Embed())) as build:
             await select.callback(interaction)
 
         build.assert_awaited_once_with(
@@ -137,8 +328,8 @@ class LiveDisplaySelectTests(unittest.IsolatedAsyncioTestCase):
         )
         columns = Mock()
         with (
-            patch("bot_app.announce.build_lobby_columns", return_value=columns),
-            patch("bot_app.announce.add_team_columns") as add_columns,
+            patch("bot_app.announce_embeds.build_lobby_columns", return_value=columns),
+            patch("bot_app.announce_embeds.add_team_columns") as add_columns,
         ):
             await build_live_game_embed(announcement, show_rank_names=True)
 
@@ -172,7 +363,7 @@ class GoldEmbedTests(unittest.TestCase):
 class RelativeTimestampTests(unittest.TestCase):
     def setUp(self) -> None:
         """Keep formatting tests independent of live Data Dragon metadata."""
-        catalog = patch("bot_app.announce.ddragon.catalog", return_value=None)
+        catalog = patch("bot_app.announce_formatting.ddragon.catalog", return_value=None)
         catalog.start()
         self.addCleanup(catalog.stop)
 
@@ -260,8 +451,8 @@ class RelativeTimestampTests(unittest.TestCase):
             columns = Mock()
             with (
                 self.subTest(queue_id=queue_id),
-                patch("bot_app.announce.build_lobby_columns", return_value=columns) as build,
-                patch("bot_app.announce.add_team_columns") as add_columns,
+                patch("bot_app.announce_embeds.build_lobby_columns", return_value=columns) as build,
+                patch("bot_app.announce_embeds.add_team_columns") as add_columns,
             ):
                 embed, chart, view = asyncio.run(render())
 
@@ -291,6 +482,20 @@ class RelativeTimestampTests(unittest.TestCase):
                 self.assertIsNotNone(announcement)
                 self.assertIn(" • 32-16", announcement.text.split("\n")[0])
 
+    def test_arena_header_has_no_blue_red_score(self) -> None:
+        """Arena sides add several teams together, so their kill split is left out."""
+        for queue_id in (1700, 1710, 1740, 1750):
+            match = {"info": {
+                "gameDuration": 1339, "queueId": queue_id, "gameEndTimestamp": 1700000000000,
+                "participants": [
+                    {"puuid": "p1", "teamId": 200, "win": False, "kills": 30},
+                    {"puuid": "p2", "teamId": 100, "win": True, "kills": 79},
+                ],
+            }}
+            with self.subTest(queue_id=queue_id):
+                header = format_match(match, [TrackedPlayer("p1", "p1")]).text.split("\n")[0]
+                self.assertTrue(header.endswith("(22:19) • <t:1700000000:R>"), header)
+
     def test_unknown_queue_is_not_filtered_even_with_legacy_ranked_flag(self) -> None:
         """Completed announcements never apply a queue allowlist."""
         match = {
@@ -312,7 +517,7 @@ class RelativeTimestampTests(unittest.TestCase):
                 ],
             }
         }
-        with patch("bot_app.announce.ddragon.catalog", return_value=None):
+        with patch("bot_app.announce_formatting.ddragon.catalog", return_value=None):
             announcement = format_match(
                 match,
                 [TrackedPlayer("p1", "Player#NA1")],
@@ -321,8 +526,7 @@ class RelativeTimestampTests(unittest.TestCase):
 
         self.assertIsNotNone(announcement)
         self.assertIn("Queue 9999", announcement.text)
-        self.assertIn(" (1/0/2)", announcement.text)
-        self.assertNotIn(" — (1/0/2)", announcement.text)
+        self.assertNotIn("1/0/2", announcement.text)
 
     """The how-long-ago timers on match and live-game announcements."""
 
@@ -352,7 +556,7 @@ class RelativeTimestampTests(unittest.TestCase):
             "gameQueueConfigId": SOLO_QUEUE_ID,
             "participants": [{"puuid": p.puuid, "championId": 1} for p in players],
         }
-        with patch("bot_app.announce.fetch_rank", side_effect=[RankSnapshot("GOLD", "II", 64), None]) as fetch:
+        with patch("bot_app.announce_formatting.fetch_rank", side_effect=[RankSnapshot("GOLD", "II", 64), None]) as fetch:
             live = format_live_game(game, players)
             self.assertEqual([args.args for args in fetch.call_args_list], [
                 ("p1", "EUW1", SOLO_QUEUE_ID), ("unknown", "EUW1", SOLO_QUEUE_ID),
@@ -363,7 +567,7 @@ class RelativeTimestampTests(unittest.TestCase):
         self.assertNotIn(" | ", unavailable)
 
         game["gameQueueConfigId"] = FLEX_QUEUE_ID
-        with patch("bot_app.announce.fetch_rank") as fetch:
+        with patch("bot_app.announce_formatting.fetch_rank") as fetch:
             self.assertNotIn(" | ", format_live_game(game, players).text)
             fetch.assert_not_called()
 
@@ -389,6 +593,10 @@ class RelativeTimestampTests(unittest.TestCase):
             (720, 300, "**ARAM Clash — Live Game**"),
             (450, 300, "**ARAM — Live Game** (5:00)"),
             (420, 300, "**Ranked Solo/Duo — Live Game** (5:00)"),
+            (420, 0, "**Ranked Solo/Duo — Live Game**"),
+            (1750, -21, "**Arena (3v3) — Live Game**"),
+            (1750, None, "**Arena (3v3) — Live Game**"),
+            (1750, 21, "**Arena (3v3) — Live Game** (0:21)"),
         ):
             with self.subTest(queue_id=queue_id, length=length):
                 game.update(gameQueueConfigId=queue_id, gameLength=length)
@@ -418,7 +626,7 @@ class RelativeTimestampTests(unittest.TestCase):
                 ],
             }
         }
-        with patch("bot_app.announce.ddragon.catalog", return_value=None):
+        with patch("bot_app.announce_formatting.ddragon.catalog", return_value=None):
             announcement = format_match(
                 match,
                 [TrackedPlayer("mate", "Mate#NA1", lp_change="+18 LP")],
@@ -472,6 +680,11 @@ class RelativeTimestampTests(unittest.TestCase):
             game, [TrackedPlayer("p1", "Name#TAG")], game_type="tft"
         )
         self.assertEqual(announcement.game_type, "tft")
+        self.assertIn("— Live Game** (5:00) • started", announcement.text)
+        loading = format_live_game(
+            {**game, "gameLength": -21}, [TrackedPlayer("p1", "Name#TAG")], game_type="tft"
+        )
+        self.assertIn("— Live Game** • started <t:1700000000:R>", loading.text)
         async def children():
             return LiveGameAnnouncementView(announcement).children
 
@@ -515,13 +728,13 @@ class RelativeTimestampTests(unittest.TestCase):
             game_type="tft",
         )
         self.assertIn("#1", announcement.text)
-        with patch(
-            "bot_app.announce.load_tft_accounts",
+        with patch_all(
+            "load_tft_accounts", ("announce_tft", "announce"),
             return_value={
                 "1": Account("1", "tracked", "KR", "Reg#KR1"),
                 "2": Account("2", "other", "KR", "Rival#KR1"),
             },
-        ), patch("bot_app.announce.get_client") as get_client:
+        ), patch_all("get_client", ("announce_tft", "announce_embeds")) as get_client:
             embed, chart = self._run(
                 build_announcement_embed(announcement, tft_display_mode="traits")
             )
@@ -539,13 +752,13 @@ class RelativeTimestampTests(unittest.TestCase):
         self.assertNotIn("Player Damage", by_name)
         self.assertIn("Emissary 3", by_name["Top Traits"].splitlines()[0])
 
-        with patch(
-            "bot_app.announce.load_tft_accounts",
+        with patch_all(
+            "load_tft_accounts", ("announce_tft", "announce"),
             return_value={
                 "1": Account("1", "tracked", "KR", "Reg#KR1"),
                 "2": Account("2", "other", "KR", "Rival#KR1"),
             },
-        ), patch("bot_app.announce.get_client"):
+        ), patch_all("get_client", ("announce_tft", "announce_embeds")):
             players_embed, _ = self._run(build_announcement_embed(announcement))
         players_by_name = {f.name: f.value for f in players_embed.fields}
         self.assertEqual(
@@ -602,8 +815,8 @@ class RelativeTimestampTests(unittest.TestCase):
         )
         self.assertIn("Gold II (64 LP) | +24 LP", announcement.text)
         self.assertEqual(announcement.lp_changes, {"p1": "+24 LP"})
-        with patch("bot_app.announce.load_tft_accounts", return_value={}), patch(
-            "bot_app.announce.get_client"
+        with patch_all("load_tft_accounts", ("announce_tft", "announce"), return_value={}), patch_all(
+            "get_client", ("announce_tft", "announce_embeds")
         ):
             embed, _ = self._run(build_announcement_embed(announcement))
         by_name = {field.name: field.value for field in embed.fields}
@@ -627,8 +840,8 @@ class RelativeTimestampTests(unittest.TestCase):
             "p3": None,
         }
         with patch(
-            "bot_app.announce.fetch_tft_rank", side_effect=lambda puuid, server: ranks[puuid]
-        ), patch("bot_app.announce.load_tft_accounts", return_value={}):
+            "bot_app.announce_tft.fetch_tft_rank", side_effect=lambda puuid, server: ranks[puuid]
+        ), patch_all("load_tft_accounts", ("announce_tft", "announce"), return_value={}):
             embed = self._run(build_live_game_embed(announcement))
         by_name = {field.name: field.value for field in embed.fields}
         self.assertEqual(len(by_name["Player"].splitlines()), 3)
@@ -676,10 +889,10 @@ class RelativeTimestampTests(unittest.TestCase):
             "p2": "Rival#NA1",
         }[puuid]
         with patch(
-            "bot_app.announce.fetch_tft_rank",
+            "bot_app.announce_tft.fetch_tft_rank",
             side_effect=lambda puuid, server: ranks[puuid],
-        ), patch("bot_app.announce.load_tft_accounts", return_value={}), patch(
-            "bot_app.announce.get_client", return_value=client
+        ), patch_all("load_tft_accounts", ("announce_tft", "announce"), return_value={}), patch_all(
+            "get_client", ("announce_tft", "announce_embeds"), return_value=client
         ):
             embed, _ = self._run(
                 build_announcement_embed(announcement, tft_display_mode="ranks")
@@ -702,9 +915,9 @@ class ActiveChartFieldTests(unittest.IsolatedAsyncioTestCase):
         """Verify that build_announcement_embed defers to active_field, not the damage chart."""
         announcement = MatchAnnouncement("text", "Victory", {"info": {"participants": []}}, set())
         with (
-            patch("bot_app.announce.build_match_columns", return_value=Mock()),
-            patch("bot_app.announce.add_team_columns"),
-            patch("bot_app.announce.build_damage_chart") as damage_chart,
+            patch("bot_app.announce_embeds.build_match_columns", return_value=Mock()),
+            patch("bot_app.announce_embeds.add_team_columns"),
+            patch("bot_app.announce_embeds.build_damage_chart") as damage_chart,
         ):
             damage_chart.return_value = discord.File.__new__(discord.File)
             damage_chart.return_value.filename = "goldEarned.png"
@@ -716,7 +929,7 @@ class ActiveChartFieldTests(unittest.IsolatedAsyncioTestCase):
         match = {"metadata": {"matchId": "NA1_CACHE_TEST"}, "info": {}}
         _CHART_CACHE.clear()
         with patch(
-            "bot_app.announce.build_damage_chart",
+            "bot_app.announce_embeds.build_damage_chart",
             side_effect=lambda *args, **kwargs: discord.File(
                 io.BytesIO(b"png"), filename=kwargs["filename"]
             ),
@@ -729,33 +942,21 @@ class ActiveChartFieldTests(unittest.IsolatedAsyncioTestCase):
         second.close()
         _CHART_CACHE.clear()
 
-    async def test_display_select_ranks_keeps_the_currently_shown_chart(self) -> None:
-        """Verify that picking Ranks re-renders the same chart field, not the default."""
+    async def test_rank_display_keeps_the_currently_shown_chart(self) -> None:
         announcement = MatchAnnouncement("text", "Victory", {"info": {"participants": []}}, set())
-        select = _MatchDisplaySelect(announcement, active_field="visionScore")
-        interaction = Mock(response=Mock(defer=AsyncMock()), edit_original_response=AsyncMock(), data={})
-        select._interaction = interaction
-        select._selected_values = ["ranks"]
-        build = AsyncMock(return_value=(discord.Embed(), None))
-        with patch("bot_app.announce.build_announcement_embed", build):
-            await select.callback(interaction)
-        self.assertEqual(build.call_args.kwargs["active_field"], "visionScore")
-        self.assertTrue(build.call_args.kwargs["show_rank_names"])
-        self.assertIsNone(build.call_args.kwargs["rank_queue_id"])
-
-    async def test_display_select_rankings_keeps_the_currently_shown_chart(self) -> None:
-        """Verify that picking Rankings re-renders the same chart field with solo/duo ranks."""
-        announcement = MatchAnnouncement("text", "Victory", {"info": {"participants": []}}, set())
-        select = _MatchDisplaySelect(announcement, active_field="teamGoldDifference")
-        interaction = Mock(response=Mock(defer=AsyncMock()), edit_original_response=AsyncMock(), data={})
-        select._interaction = interaction
-        select._selected_values = ["rankings"]
-        build = AsyncMock(return_value=(discord.Embed(), None))
-        with patch("bot_app.announce.build_announcement_embed", build):
-            await select.callback(interaction)
-        self.assertEqual(build.call_args.kwargs["active_field"], "teamGoldDifference")
-        self.assertTrue(build.call_args.kwargs["show_rank_names"])
-        self.assertEqual(build.call_args.kwargs["rank_queue_id"], SOLO_QUEUE_ID)
+        for selection, field, queue_id in (
+            ("ranks", "visionScore", None),
+            ("rankings", "teamGoldDifference", SOLO_QUEUE_ID),
+        ):
+            with self.subTest(selection=selection):
+                select = _MatchDisplaySelect(announcement, active_field=field)
+                interaction = _select_with_value(select, selection)
+                build = AsyncMock(return_value=(discord.Embed(), None))
+                with patch_all("build_announcement_embed", ("announce_views", "announce"), build):
+                    await select.callback(interaction)
+                self.assertEqual(build.call_args.kwargs["active_field"], field)
+                self.assertTrue(build.call_args.kwargs["show_rank_names"])
+                self.assertEqual(build.call_args.kwargs["rank_queue_id"], queue_id)
 
 
 def _select_with_value(select: discord.ui.Select, value: str) -> Mock:
@@ -781,9 +982,9 @@ class RatingDisplayTests(unittest.IsolatedAsyncioTestCase):
         interaction = _select_with_value(select, "ratings")
         with (
             patch(
-                "bot_app.announce._fetch_match_timeline", AsyncMock(return_value=None)
+                "bot_app.announce_views._fetch_match_timeline", AsyncMock(return_value=None)
             ),
-            patch("bot_app.announce.rate_match", return_value={}) as rate_match,
+            patch("bot_app.announce_views.rate_match", return_value={}) as rate_match,
         ):
             await select.callback(interaction)
 
@@ -804,11 +1005,11 @@ class RatingDisplayTests(unittest.IsolatedAsyncioTestCase):
         interaction = _select_with_value(select, "ratings")
         with (
             patch(
-                "bot_app.announce._fetch_match_timeline", AsyncMock(return_value=None)
+                "bot_app.announce_views._fetch_match_timeline", AsyncMock(return_value=None)
             ),
-            patch("bot_app.announce.rate_match", return_value={}),
-            patch(
-                "bot_app.announce._build_match_chart", AsyncMock(return_value=None)
+            patch("bot_app.announce_views.rate_match", return_value={}),
+            patch_all(
+                "_build_match_chart", ("announce_embeds", "announce_views"), AsyncMock(return_value=None)
             ) as build_chart,
         ):
             await select.callback(interaction)
@@ -831,10 +1032,10 @@ class RatingDisplayTests(unittest.IsolatedAsyncioTestCase):
         interaction = _select_with_value(select, "goldEarned")
         interaction.message = Mock(embeds=[rating_embed])
         with (
-            patch(
-                "bot_app.announce._build_match_chart", AsyncMock(return_value=None)
+            patch_all(
+                "_build_match_chart", ("announce_embeds", "announce_views"), AsyncMock(return_value=None)
             ) as build_chart,
-            patch("bot_app.announce.rate_match") as rate_match,
+            patch("bot_app.announce_views.rate_match") as rate_match,
         ):
             await select.callback(interaction)
 
@@ -854,7 +1055,7 @@ class RatingDisplayTests(unittest.IsolatedAsyncioTestCase):
         select = _MatchDisplaySelect(announcement, mode="ratings")
         interaction = _select_with_value(select, "players")
         build = AsyncMock(return_value=(discord.Embed(), None))
-        with patch("bot_app.announce.build_announcement_embed", build):
+        with patch_all("build_announcement_embed", ("announce_views", "announce"), build):
             await select.callback(interaction)
 
         build.assert_awaited_once()
@@ -875,8 +1076,8 @@ class ItemsDisplayTests(unittest.IsolatedAsyncioTestCase):
         select = _MatchDisplaySelect(announcement, active_field="visionScore")
         interaction = _select_with_value(select, "inventory")
         chart_file = discord.File(io.BytesIO(b"png"), filename="visionScore.png")
-        with patch(
-            "bot_app.announce._build_match_chart", AsyncMock(return_value=chart_file)
+        with patch_all(
+            "_build_match_chart", ("announce_embeds", "announce_views"), AsyncMock(return_value=chart_file)
         ) as build_chart:
             await select.callback(interaction)
 
@@ -900,8 +1101,8 @@ class ItemsDisplayTests(unittest.IsolatedAsyncioTestCase):
         )
         select = _MatchDisplaySelect(announcement)
         interaction = _select_with_value(select, "inventory")
-        with patch(
-            "bot_app.announce._build_match_chart", AsyncMock(return_value=None)
+        with patch_all(
+            "_build_match_chart", ("announce_embeds", "announce_views"), AsyncMock(return_value=None)
         ):
             await select.callback(interaction)
 
@@ -923,10 +1124,10 @@ class ItemsDisplayTests(unittest.IsolatedAsyncioTestCase):
             interaction = _select_with_value(select, mode)
             with (
                 self.subTest(queue_id=queue, mode=mode),
-                patch("bot_app.announce._build_match_chart", AsyncMock(return_value=None)),
-                patch("bot_app.announce.build_match_columns", return_value=TeamColumns()),
-                patch("bot_app.announce._fetch_match_timeline", AsyncMock(return_value=None)),
-                patch("bot_app.announce.rate_match", return_value={}),
+                patch_all("_build_match_chart", ("announce_embeds", "announce_views"), AsyncMock(return_value=None)),
+                patch("bot_app.announce_embeds.build_match_columns", return_value=TeamColumns()),
+                patch("bot_app.announce_views._fetch_match_timeline", AsyncMock(return_value=None)),
+                patch("bot_app.announce_views.rate_match", return_value={}),
             ):
                 await select.callback(interaction)
                 interaction.response.defer.assert_awaited_once()
@@ -944,8 +1145,8 @@ class ItemsDisplayTests(unittest.IsolatedAsyncioTestCase):
         item_embed = discord.Embed(title="Items")
         interaction = _select_with_value(select, "goldEarned")
         interaction.message = Mock(embeds=[item_embed])
-        with patch(
-            "bot_app.announce._build_match_chart", AsyncMock(return_value=None)
+        with patch_all(
+            "_build_match_chart", ("announce_embeds", "announce_views"), AsyncMock(return_value=None)
         ) as build_chart:
             await select.callback(interaction)
 
@@ -984,10 +1185,10 @@ class JungleProximityChartTests(unittest.IsolatedAsyncioTestCase):
         _CHART_CACHE.clear()
         try:
             with (
-                patch("bot_app.announce.get_client", return_value=client),
-                patch("bot_app.announce.jungle_chart_checkpoints", return_value=[(5, {})]),
+                patch_all("get_client", ("announce_tft", "announce_embeds"), return_value=client),
+                patch("bot_app.announce_embeds.jungle_chart_checkpoints", return_value=[(5, {})]),
                 patch(
-                    "bot_app.announce.build_jungle_proximity_comparison_chart",
+                    "bot_app.announce_embeds.build_jungle_proximity_comparison_chart",
                     return_value=chart_file,
                 ),
             ):
@@ -1014,8 +1215,8 @@ class JungleProximityChartTests(unittest.IsolatedAsyncioTestCase):
         _CHART_CACHE.clear()
         try:
             with (
-                patch("bot_app.announce.get_client", return_value=client),
-                patch("bot_app.announce.jungle_chart_checkpoints", return_value=None),
+                patch_all("get_client", ("announce_tft", "announce_embeds"), return_value=client),
+                patch("bot_app.announce_embeds.jungle_chart_checkpoints", return_value=None),
             ):
                 await select.callback(interaction)
         finally:
@@ -1035,8 +1236,8 @@ class FetchMatchTimelineTests(unittest.IsolatedAsyncioTestCase):
     ) -> None:
         """Verify that a failed timeline fetch degrades to None rather than raising."""
         match = {"metadata": {"matchId": "NA1_1"}, "info": {"platformId": "NA1"}}
-        with patch(
-            "bot_app.announce.get_client",
+        with patch_all(
+            "get_client", ("announce_tft", "announce_embeds"),
             return_value=Mock(
                 match_timeline=Mock(side_effect=RiotAPIError("boom"))
             ),
@@ -1082,7 +1283,7 @@ class BuildRatingEmbedTests(unittest.TestCase):
                 ],
             }
         }
-        with patch("bot_app.announce.ddragon.catalog", return_value=None):
+        with patch("bot_app.announce_formatting.ddragon.catalog", return_value=None):
             embed = build_rating_embed(match, ratings)
         self.assertFalse(any(f.name == "Notes" for f in embed.fields))
         self.assertEqual(embed.footer.text, "Limited ratings · Timeline unavailable")
@@ -1136,14 +1337,14 @@ class LiveGameMessageCleanupTests(unittest.IsolatedAsyncioTestCase):
         channel = Mock(id=7, send=AsyncMock(return_value=message))
         with (
             patch("bot_app.announce.load_guild_channels", return_value={}),
-            patch("bot_app.announce.load_accounts", return_value={}),
-            patch("bot_app.announce.load_tft_accounts", return_value={}),
+            patch_all("load_accounts", ("announce_formatting", "announce"), return_value={}),
+            patch_all("load_tft_accounts", ("announce_tft", "announce"), return_value={}),
             patch(
                 "bot_app.announce.resolve_announcement_channels",
                 new=AsyncMock(return_value=[channel]),
             ),
-            patch(
-                "bot_app.announce.build_live_game_embed",
+            patch_all(
+                "build_live_game_embed", ("announce_views", "announce"),
                 new=AsyncMock(return_value=discord.Embed()),
             ),
             patch(

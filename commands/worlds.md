@@ -41,7 +41,7 @@ Uses the same combined LoL Esports schedule/live feeds and shared 30-second cach
 as automatic announcements. Published status can lag the broadcast. If no later games are
 scheduled, the message says so; source failures show a brief retry message.
 
-Use `/setworldschannel [channel]` (Manage Server) to choose a separate Worlds
+Use `/set-worlds-channel [channel]` (Manage Server) to choose a separate Worlds
 announcement destination.
 
 At 4 a.m. Pacific the bot automatically posts only today's schedule in Worlds

@@ -1,0 +1,16 @@
+[Unit]
+Description=Back up Backseater.gg data
+
+[Service]
+Type=oneshot
+User=opc
+Group=opc
+UMask=0077
+Nice=15
+IOSchedulingClass=idle
+TimeoutStartSec=30min
+StateDirectory=backseater-backups
+StateDirectoryMode=0700
+ExecStart=/usr/bin/python3 /opt/discord-bot/scripts/backup.py /opt/discord-bot/data /var/lib/backseater-backups
+# Add this line only after the upload URL file exists:
+# LoadCredential=backup_upload_url:/etc/backseater/credentials/backup_upload_url

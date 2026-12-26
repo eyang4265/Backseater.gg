@@ -1,7 +1,7 @@
 """Process configuration.
 
-Secrets are read from the environment first, then from ``json/secrets.json``
-(which is gitignored) so a local checkout keeps working without exporting
+Secrets are read from the environment first, then from systemd credentials,
+then from ``json/secrets.json`` (which is gitignored) so a local checkout keeps working without exporting
 anything. Nothing is hardcoded in source.
 """
 
@@ -16,7 +16,6 @@ import threading
 from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path
-from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 LOGGER = logging.getLogger(__name__)
 
@@ -26,6 +25,9 @@ DATA_DIR = Path(
     os.environ.get("VIBECODE_DATA_DIR", str(REPO_ROOT / "data"))
 ).expanduser()
 SECRETS_PATH = JSON_DIR / "secrets.json"
+
+# One match database per ranked year, by its last two digits.
+MATCH_DB_NAME = "season{:02d}matches.sqlite"
 
 _migration_lock = threading.Lock()
 
@@ -57,33 +59,6 @@ def migrate_legacy_runtime_file(target: Path, legacy: Path) -> Path:
     return target
 
 
-def migrate_legacy_sqlite_file(target: Path, legacy: Path) -> Path:
-    """Take a consistent SQLite backup when the legacy database is newer."""
-    if not legacy.exists():
-        return target
-    with _migration_lock:
-        if not legacy.exists():
-            return target
-        if target.exists() and target.stat().st_mtime >= legacy.stat().st_mtime:
-            return target
-        target.parent.mkdir(parents=True, exist_ok=True)
-        temporary = target.with_suffix(target.suffix + ".migrating")
-        if temporary.exists():
-            temporary.unlink()
-        with sqlite3.connect(str(legacy)) as source, sqlite3.connect(
-            str(temporary)
-        ) as destination:
-            source.backup(destination)
-        temporary.replace(target)
-        LOGGER.info(
-            "Migrated SQLite runtime data from %s to %s",
-            legacy,
-            target,
-            extra={"category": "STARTUP"},
-        )
-    return target
-
-
 class ConfigError(RuntimeError):
     """A required setting is missing."""
 
@@ -95,16 +70,17 @@ class Settings:
     discord_owner_id: int
     guild_ids: tuple[int, ...]
     announcement_channel_id: int
-    openai_api_key: str = ""
-    openai_model: str = "gpt-5-mini"
     poll_interval_seconds: int = 120
     max_tracked_accounts: int = 50
-    timezone: str = "UTC"
     match_cache_enabled: bool = True
     tft_api_key: str = ""
     sync_commands_enabled: bool = True
 
+    # Per key and routing host, as (requests, seconds). See bot_app.rate_limit.
     riot_rate_limits: tuple[tuple[int, float], ...] = ((20, 1.0), (100, 120.0))
+    riot_rate_limit_margin_seconds: float = 0.25
+    riot_background_share: float = 0.75
+    riot_background_max_wait_seconds: float = 30.0
     request_timeout_seconds: float = 20.0
     max_retries: int = 4
     log_level: str = "INFO"
@@ -140,11 +116,25 @@ def _load_secrets_file() -> dict[str, object]:
     return data if isinstance(data, dict) else {}
 
 
+def _credential(key: str) -> str | None:
+    """Read one value handed over by systemd ``LoadCredential``, if there is one."""
+    directory = os.environ.get("CREDENTIALS_DIRECTORY")
+    if not directory:
+        return None
+    try:
+        return (Path(directory) / key).read_text(encoding="utf-8").strip() or None
+    except FileNotFoundError:
+        return None
+
+
 def _get(file_values: dict[str, object], key: str, default: object = None) -> object:
-    """Environment wins over the secrets file, which wins over the default."""
+    """Environment, then systemd credential, then secrets file, then default."""
     env_value = os.environ.get(key.upper())
     if env_value not in (None, ""):
         return env_value
+    credential = _credential(key)
+    if credential is not None:
+        return credential
     if key in file_values:
         return file_values[key]
     return default
@@ -156,7 +146,7 @@ def _require(file_values: dict[str, object], key: str) -> str:
     if value is None or not str(value).strip():
         raise ConfigError(
             f"Missing required setting {key!r}. Set the {key.upper()} environment "
-            f"variable or add a {key!r} entry to {SECRETS_PATH}."
+            f"variable, a systemd credential, or a {key!r} entry in {SECRETS_PATH}."
         )
     return str(value).strip()
 
@@ -198,6 +188,33 @@ def _positive_float(file_values: dict[str, object], key: str, default: float) ->
     return value
 
 
+def _share(file_values: dict[str, object], key: str, default: float) -> float:
+    """A fraction above zero and at most one."""
+    value = _positive_float(file_values, key, default)
+    if value > 1:
+        raise ConfigError(f"{key} must be at most 1.")
+    return value
+
+
+def _rate_limits(
+    file_values: dict[str, object], key: str, default: tuple[tuple[int, float], ...]
+) -> tuple[tuple[int, float], ...]:
+    """Limits written like Riot's header: ``"20:1,100:120"``."""
+    value = _get(file_values, key)
+    if value is None:
+        return default
+    try:
+        limits = tuple(
+            (int(count), float(seconds))
+            for count, seconds in (part.split(":") for part in str(value).split(","))
+        )
+    except ValueError as error:
+        raise ConfigError(f'{key} must look like "20:1,100:120".') from error
+    if any(count <= 0 or not 0 < seconds < float("inf") for count, seconds in limits):
+        raise ConfigError(f"{key} values must be greater than zero.")
+    return limits
+
+
 def _boolean(file_values: dict[str, object], key: str, default: bool) -> bool:
     """Handle boolean."""
     value = _get(file_values, key, default)
@@ -209,18 +226,6 @@ def _boolean(file_values: dict[str, object], key: str, default: bool) -> bool:
     if normalized in {"0", "false", "no", "off"}:
         return False
     raise ConfigError(f"{key} must be true or false.")
-
-
-def _timezone(file_values: dict[str, object]) -> str:
-    """Handle timezone."""
-    name = str(_get(file_values, "timezone", "UTC") or "UTC")
-    try:
-        ZoneInfo(name)
-    except (ZoneInfoNotFoundError, ValueError) as error:
-        raise ConfigError(
-            f"timezone must be a valid IANA timezone (got {name!r})."
-        ) from error
-    return name
 
 
 @lru_cache(maxsize=1)
@@ -237,17 +242,24 @@ def get_settings() -> Settings:
         announcement_channel_id=_positive_int(
             file_values, "announcement_channel_id", 0
         ),
-        openai_api_key=str(_get(file_values, "openai_api_key", "") or ""),
-        openai_model=str(_get(file_values, "openai_model", "gpt-5-mini")),
         poll_interval_seconds=_positive_int(file_values, "poll_interval_seconds", 120),
         max_tracked_accounts=_positive_int(file_values, "max_tracked_accounts", 50),
-        timezone=_timezone(file_values),
         match_cache_enabled=_boolean(file_values, "match_cache_enabled", True),
         sync_commands_enabled=_boolean(file_values, "sync_commands_enabled", True),
         request_timeout_seconds=_positive_float(
             file_values, "request_timeout_seconds", 20.0
         ),
         max_retries=_positive_int(file_values, "max_retries", 4),
+        riot_rate_limits=_rate_limits(
+            file_values, "riot_rate_limits", Settings.riot_rate_limits
+        ),
+        riot_rate_limit_margin_seconds=_positive_float(
+            file_values, "riot_rate_limit_margin_seconds", 0.25
+        ),
+        riot_background_share=_share(file_values, "riot_background_share", 0.75),
+        riot_background_max_wait_seconds=_positive_float(
+            file_values, "riot_background_max_wait_seconds", 30.0
+        ),
         log_level=str(_get(file_values, "log_level", "INFO")),
         _source="env+file" if file_values else "env",
     )

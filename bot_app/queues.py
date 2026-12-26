@@ -20,6 +20,19 @@ LIMITED_RESULT_QUEUE_IDS = CLASH_QUEUE_IDS | frozenset({ARAM_MAYHEM_QUEUE_ID})
 ARENA_QUEUE_IDS = frozenset({1700, 1710, 1740, 1750})
 ARENA_TEAM_SIZES: dict[int, int] = {1700: 2, 1710: 2, 1740: 3, 1750: 3}
 RANKED_QUEUE_IDS = frozenset({SOLO_QUEUE_ID, FLEX_QUEUE_ID})
+# Matchmade team games nobody can leave for another game before they end. Arena,
+# Swarm, custom, bot, and unknown queues are left out: a player can still be listed there
+# after moving on.
+STAY_TO_END_QUEUE_IDS = (
+    RANKED_QUEUE_IDS
+    | LIMITED_RESULT_QUEUE_IDS
+    | frozenset(
+        {
+            NORMAL_DRAFT_QUEUE_ID, 430, 450, SWIFTPLAY_QUEUE_ID, 490,
+            RANKED_5S_QUEUE_ID, 900, 1020, 1300, 1400, 1900, 2300,
+        }
+    )
+)
 
 # Standard Ranked TFT. Its own Match-V1 queue id, unrelated to League ranked.
 TFT_RANKED_QUEUE_ID = 1100
@@ -89,6 +102,13 @@ def queue_name(queue_id: int | None) -> str:
     return _LEAGUE_QUEUE_NAMES.get(queue_id, f"Queue {queue_id}")
 
 
+def queue_ids_named(text: str) -> frozenset[int]:
+    """Every League queue with ``text`` in its name, so ARAM includes ARAM: Mayhem."""
+    return frozenset(
+        queue_id for queue_id, name in _LEAGUE_QUEUE_NAMES.items() if text.casefold() in name.casefold()
+    )
+
+
 def lobby_queue_name(queue_id: int | None) -> str:
     """Label a League lobby, with a custom/other fallback for unmapped ids."""
     if queue_id is None:
@@ -119,7 +139,7 @@ def is_ranked(queue_id: int | None) -> bool:
     return queue_id in RANKED_QUEUE_IDS
 
 
-# Queue ids offered by the /matchhistory and /duo game_mode filters. Keep this
+# Queue ids offered by the /match-history and /winrate game_mode filters. Keep this
 # intentionally limited to the supported modes shown to users; bot startup
 # still validates the ids against QUEUE_NAMES.
 CURRENT_QUEUE_IDS: frozenset[int] = frozenset(

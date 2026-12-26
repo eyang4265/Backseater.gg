@@ -8,9 +8,10 @@ import discord
 
 from bot_app.account_registry import RegistryError
 from bot_app.commands import register_all
-from bot_app.commands.add import (
-    AddCommand, _promote_from_companion, _register_companion, _store_companion,
-    _switch_to_companion,
+from bot_app.commands.account import AccountCommands
+from bot_app.account_types import (
+    promote_from_companion, register_companion, store_companion,
+    switch_to_companion,
 )
 from bot_app.commands.command_directory import is_owner_only, public_commands
 from bot_app.store import (
@@ -27,14 +28,18 @@ class AddAccountTypeTests(unittest.TestCase):
             asyncio.set_event_loop(loop)
             bot = discord.Bot()
             register_all(bot)
-            command = next(c for c in bot.pending_application_commands if c.name == "add")
+            names = {c.name for c in bot.pending_application_commands}
+            self.assertIn("account", names)
+            self.assertFalse(names & {"add", "accounts"})
+            group = next(c for c in bot.pending_application_commands if c.name == "account")
+            self.assertNotIn(group, public_commands(bot, tft=False))
+            command = next(c for c in group.subcommands if c.name == "add")
             self.assertTrue(is_owner_only(command))
-            self.assertNotIn(command, public_commands(bot, tft=False))
             self.assertEqual([o.name for o in command.options], ["summoner", "user", "account_type"])
             self.assertTrue(all(not o.required for o in command.options))
             option = command.options[-1]
             self.assertEqual(option.input_type, discord.SlashCommandOptionType.string)
-            self.assertEqual([c.value for c in option.choices], ["tracked", "teammate", "partymate"])
+            self.assertEqual([c.value for c in option.choices], ["tracked", "league only", "teammate", "partymate"])
             self.assertEqual(option.default, "tracked")
         finally:
             loop.close()
@@ -45,8 +50,8 @@ class AddAccountTypeTests(unittest.TestCase):
         client.puuid.return_value = "party"
         client.home_platform.return_value = "EUW1"
         client.riot_id.return_value = "Party#EUW"
-        with temporary_state(), patch("bot_app.commands.add.get_client", return_value=client):
-            account = _register_companion("42", "Party", "EUW", "partymate")
+        with temporary_state(), patch("bot_app.account_types.get_client", return_value=client):
+            account = register_companion("42", "Party", "EUW", "partymate")
             self.assertEqual(load_partymates(), {"party": account})
             self.assertEqual((account.server, account.discord_id), ("EUW1", "42"))
             self.assertFalse(load_accounts())
@@ -59,14 +64,14 @@ class AddAccountTypeTests(unittest.TestCase):
         account = Account("42", "party", "EUW1", "Party#EUW")
         with temporary_state():
             remember_partymates([account])
-            self.assertEqual(_switch_to_companion("42", "teammate"), account)
+            self.assertEqual(switch_to_companion("42", "teammate"), account)
             self.assertEqual(load_teammates(), {"party": account})
             self.assertFalse(load_partymates())
-            self.assertEqual(_switch_to_companion("42", "partymate"), account)
+            self.assertEqual(switch_to_companion("42", "partymate"), account)
             self.assertEqual(load_partymates(), {"party": account})
             self.assertFalse(load_teammates())
             loose = Account("", "party", "EUW1", "NewName#EUW")
-            stored = _store_companion(loose, "partymate")
+            stored = store_companion(loose, "partymate")
             self.assertEqual(stored.discord_id, "42")
             self.assertEqual(load_partymates()["party"].riot_id, "NewName#EUW")
 
@@ -75,7 +80,7 @@ class AddAccountTypeTests(unittest.TestCase):
         with temporary_state():
             save_accounts({"42": account})
             save_tft_accounts({"42": Account("42", "tft", "NA1", "Party#NA1")})
-            self.assertEqual(_switch_to_companion("42", "partymate"), account)
+            self.assertEqual(switch_to_companion("42", "partymate"), account)
             self.assertFalse(load_accounts())
             self.assertFalse(load_tft_accounts())
             self.assertEqual(load_partymates(), {"league": account})
@@ -86,7 +91,7 @@ class AddAccountTypeTests(unittest.TestCase):
             save_accounts({"42": account})
             for kind in ("teammate", "partymate"):
                 with self.assertRaisesRegex(RegistryError, "That account is tracked"):
-                    _store_companion(account, kind)
+                    store_companion(account, kind)
             self.assertEqual(load_accounts(), {"42": account})
             self.assertFalse(load_partymates())
             self.assertFalse(load_teammates())
@@ -94,9 +99,9 @@ class AddAccountTypeTests(unittest.TestCase):
     def test_partymate_can_be_promoted_to_full_tracking(self):
         account = Account("42", "party", "NA1", "Party#NA1")
         tft = Account("42", "tft", "NA1", "Party#NA1")
-        with temporary_state(), patch("bot_app.commands.add._track_both_accounts", return_value=(account, tft)):
+        with temporary_state(), patch("bot_app.account_types.track_both_accounts", return_value=(account, tft)):
             remember_partymates([account])
-            self.assertEqual(_promote_from_companion("42", 25), (account, tft))
+            self.assertEqual(promote_from_companion("42", 25), (account, tft))
             self.assertFalse(load_partymates())
 
     def test_command_defers_before_companion_lookup(self):
@@ -111,8 +116,9 @@ class AddAccountTypeTests(unittest.TestCase):
                 self.assertEqual(args, ("", "Party", "NA1", "partymate"))
                 return account
 
-            with patch("bot_app.commands.add._register_companion", side_effect=register):
-                await AddCommand.add.callback(AddCommand(Mock()), ctx, "Party#NA1", None, "partymate")
+            with patch("bot_app.commands.account.register_companion", side_effect=register):
+                await AccountCommands.add_account.callback(
+                    AccountCommands(), ctx, "Party#NA1", None, "partymate")
             self.assertIn("Added partymate", ctx.respond.call_args.kwargs["embed"].description)
 
         asyncio.run(exercise())

@@ -6,7 +6,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 from bot_app.charts import LP_CHART_FILENAME, _lp_point_labels
-from bot_app.commands.tftlpgraph import TftLpGraphCommands
+from bot_app.commands.tft_lp_graph import TftLpGraphCommands
 from bot_app.ranks import RankSnapshot
 from bot_app.store import Account, TftPlayerState, save_tft_accounts, save_tft_tracker_state
 from tests.support import temporary_state
@@ -31,10 +31,10 @@ class CommandTests(unittest.IsolatedAsyncioTestCase):
             state.record_rank(RankSnapshot("GOLD", "II", lp, updated_at=now - age * 86400))
         ctx = SimpleNamespace(author=SimpleNamespace(id=1), defer=AsyncMock(), respond=AsyncMock())
         cog = TftLpGraphCommands()
-        with temporary_state(), patch("bot_app.commands.tftlpgraph.render_lp_chart") as render:
+        with temporary_state(), patch("bot_app.commands.tft_lp_graph.render_lp_chart") as render:
             save_tft_accounts({"1": Account("1", "tft-player", "NA1", "Tactician#TAG")})
             save_tft_tracker_state({"1": state})
-            await cog.tftlpgraph.callback(cog, ctx, None, None)
+            await cog.tft_lp_graph.callback(cog, ctx, None, None)
         ctx.defer.assert_awaited_once()
         render.assert_called_once_with(state.history[1:], show_scale=True)
         reply = ctx.respond.call_args.kwargs
@@ -47,8 +47,8 @@ class CommandTests(unittest.IsolatedAsyncioTestCase):
     async def test_empty_window_skips_chart(self):
         ctx = SimpleNamespace(author=SimpleNamespace(id=1), defer=AsyncMock(), respond=AsyncMock())
         cog = TftLpGraphCommands()
-        with temporary_state(), patch("bot_app.commands.tftlpgraph.render_lp_chart") as render:
+        with temporary_state(), patch("bot_app.commands.tft_lp_graph.render_lp_chart") as render:
             save_tft_accounts({"1": Account("1", "tft-player", "NA1", "Tactician#TAG")})
-            await cog.tftlpgraph.callback(cog, ctx, None, None, 1)
+            await cog.tft_lp_graph.callback(cog, ctx, None, None)
         render.assert_not_called()
         self.assertIn("No recorded standings", ctx.respond.call_args.kwargs["embed"].description)

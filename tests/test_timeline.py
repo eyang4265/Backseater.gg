@@ -16,7 +16,6 @@ from bot_app.timeline import (
     format_levels,
     level_at_xp,
     max_level_for_position,
-    participant_at_slot,
 )
 
 
@@ -407,50 +406,6 @@ class FormatDiffTests(unittest.TestCase):
     def test_a_hair_below_zero_is_not_negative_zero(self) -> None:
         """Verify that a hair below zero is not negative zero."""
         self.assertEqual(format_levels(-0.01), "+0.0")
-
-
-class SlotLookupTests(unittest.TestCase):
-    @staticmethod
-    def _match():
-        """Handle match."""
-        roles = ["TOP", "JUNGLE", "MIDDLE", "BOTTOM", "UTILITY"]
-        return {
-            "info": {
-                "participants": [
-                    {
-                        "participantId": slot,
-                        "teamId": 100 if slot <= 5 else 200,
-                        "teamPosition": roles[(slot - 1) % 5],
-                    }
-                    for slot in range(1, 11)
-                ]
-            }
-        }
-
-    def test_slots_run_top_to_support_down_each_side(self) -> None:
-        """Verify that slots run top to support down each side."""
-        match = self._match()
-        self.assertEqual(
-            [participant_at_slot(match, slot)["teamPosition"] for slot in range(1, 11)],
-            ["TOP", "JUNGLE", "MIDDLE", "BOTTOM", "UTILITY"] * 2,
-        )
-        self.assertEqual(
-            [participant_at_slot(match, slot)["teamId"] for slot in range(1, 11)],
-            [100] * 5 + [200] * 5,
-        )
-
-    def test_a_slot_the_match_does_not_have_is_none(self) -> None:
-        """Verify that a slot the match does not have is none."""
-        self.assertIsNone(participant_at_slot(self._match(), 11))
-        self.assertIsNone(participant_at_slot(self._match(), 0))
-
-    def test_no_slot_asked_for_is_none(self) -> None:
-        """Verify that no slot asked for is none."""
-        self.assertIsNone(participant_at_slot(self._match(), None))
-
-    def test_an_empty_match_is_safe(self) -> None:
-        """Verify that an empty match is safe."""
-        self.assertIsNone(participant_at_slot({}, 1))
 
 
 class LaneLineTests(unittest.TestCase):

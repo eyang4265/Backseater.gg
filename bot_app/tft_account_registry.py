@@ -58,6 +58,15 @@ def update_all_tft_from_league(
     return updated, failures
 
 
+class TftAccountKeptError(RegistryError):
+    """A different TFT account is already saved for this ID and was left alone."""
+
+    def __init__(self, account: Account) -> None:
+        """Remember the account that stays."""
+        self.account = account
+        super().__init__(f"{account.riot_id} is already the saved TFT account.")
+
+
 def update_tft_from_league(
     discord_id: int | str, *, max_accounts: int = 25
 ) -> tuple[Account, Account]:
@@ -102,13 +111,17 @@ def track_tft_account(
     allow_reassign: bool = False,
     max_accounts: int = 25,
     known: Account | None = None,
+    keep_existing: bool = False,
 ) -> Account:
     """Resolve and link a TFT-specific PUUID without touching League state.
 
     ``known`` is the registration this call is refreshing, if any.  When the
     resolved PUUID still matches it, the account's platform is already settled
     and its history already seeded, so both of those uncached Riot calls are
-    skipped -- that is what makes a whole-roster ``/tftupdate`` affordable.
+    skipped -- that is what makes a whole-roster ``/tft-update`` affordable.
+
+    ``keep_existing`` raises ``TftAccountKeptError``, changing nothing, when a
+    different TFT account is saved for this ID; replacing it drops its LP history.
     """
     client = get_client()
     candidates = lookup_platforms(server)
@@ -160,6 +173,9 @@ def track_tft_account(
         )
         if duplicate and not allow_reassign:
             raise DuplicateAccountError(duplicate.discord_id)
+        saved = accounts.get(target_id)
+        if keep_existing and saved is not None and saved.puuid != puuid:
+            raise TftAccountKeptError(saved)
         if target_id not in accounts and len(accounts) >= max_accounts:
             raise RegistryError(
                 f"The tracked TFT account limit ({max_accounts}) has been reached."

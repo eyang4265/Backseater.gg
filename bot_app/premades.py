@@ -11,7 +11,7 @@ from typing import Any
 
 from .match_cache import get_match_cache
 from .queues import ARAM_MAYHEM_QUEUE_ID
-from .store import Account, remember_partymates
+from .store import Account, StateFileError, remember_partymates
 
 LOGGER = logging.getLogger(__name__)
 
@@ -40,16 +40,10 @@ def eligible_participants(info: dict[str, Any], queue: Any) -> dict[str, dict[st
     }
 
 
-def qualifying_partymate_puuids(participants, histories, *, tracked=None, minimum_shared=2) -> set[str]:
-    """Shared games meeting the threshold and half of each ten-game history.
-
-    An owner roster scan restricts pairs to those containing a successfully
-    scanned tracked account. Announcement inference evaluates all lobby pairs.
-    """
+def qualifying_partymate_puuids(participants, histories, *, minimum_shared=2) -> set[str]:
+    """Shared games meeting the threshold and half of each ten-game history."""
     detected = set()
     for first, second in combinations(participants, 2):
-        if tracked is not None and first not in tracked and second not in tracked:
-            continue
         if participants[first]["teamId"] != participants[second]["teamId"]:
             continue
         a, b = histories[first], histories[second]
@@ -114,5 +108,5 @@ def remember_game_partymates(game: dict[str, Any], *, live: bool = False) -> Non
                 Account("", puuid, str(server).upper(), participant_riot_id(participants[puuid]))
                 for puuid in sorted(detected)
             )
-        except OSError:
+        except (OSError, StateFileError):
             LOGGER.warning("Could not save inferred partymates", exc_info=True)

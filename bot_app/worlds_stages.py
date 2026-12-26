@@ -8,7 +8,7 @@ import time
 
 from .config import DATA_DIR
 from .lolesports import EsportsUnavailable, fetch_worlds_year
-from .store import read_json
+from .store import read_cache_json
 
 LOGGER = logging.getLogger(__name__)
 _LOCK = threading.Lock()
@@ -70,7 +70,7 @@ def enrich_stage_labels(series_list):
     with _LOCK:
         cached = _HISTORY.get(year)
         if cached is None or time.monotonic() >= cached[0]:
-            saved = read_json(DATA_DIR / "worlds_history.json", {})
+            saved = read_cache_json(DATA_DIR / "worlds_history.json", {})
             history = saved.get("series", []) if saved.get("year") == year and saved.get("schema") == 1 else []
             if not history or time.time() - saved.get("refreshed", 0) >= 3600:
                 try:

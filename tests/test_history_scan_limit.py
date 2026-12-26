@@ -6,8 +6,11 @@ import unittest
 from unittest.mock import AsyncMock, MagicMock, patch
 
 from bot_app.commands import history_scan_limit
-from bot_app.commands.championrecord import ChampionPoolCommands
-from bot_app.commands.buildstats import ChampStatsCommands
+from bot_app.commands.champ_roles import ChampionPoolCommands
+from bot_app.commands.champ_builds import ChampStatsCommands
+from bot_app.commands.winrate import WinrateCommands
+from bot_app.players import Target
+from bot_app.riot import RiotAPIError, RiotUnavailableError
 
 
 def context(user_id=1):
@@ -28,20 +31,33 @@ class HistoryScanLimitTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_cooldown_shared_between_actual_commands_before_lookup(self):
         first, second = context(), context()
-        with patch("bot_app.commands.championrecord.log_command"), patch(
-            "bot_app.commands.championrecord.target_for", new=AsyncMock(return_value=None)
-        ) as pool_lookup, patch("bot_app.commands.championrecord.not_found_embed"), patch(
-            "bot_app.commands.buildstats.target_for", new=AsyncMock()
+        first.respond.return_value = message = MagicMock(id=5)
+        message.channel.get_partial_message.return_value.edit = AsyncMock()
+        target = Target("p", "NA1", "Player#NA1")
+        with patch("bot_app.commands.champ_roles.log_command"), patch(
+            "bot_app.commands.champ_roles.target_or_reply", new=AsyncMock(return_value=target)
+        ) as pool_lookup, patch(
+            "bot_app.commands.champ_roles.run_background", new=AsyncMock(return_value=([], 0, 0, False))
+        ), patch(
+            "bot_app.commands.champ_builds.target_or_reply", new=AsyncMock()
         ) as stats_lookup:
-            await ChampionPoolCommands.championrecord.callback(MagicMock(), first)
-            await ChampStatsCommands.buildstats.callback(
-                MagicMock(), second, "Garen", None, None, None, False, None, None, True, None,
+            await ChampionPoolCommands.champ_roles.callback(MagicMock(), first)
+            await ChampStatsCommands.champ_builds.callback(
+                MagicMock(), second, "Garen", None, None, None, False, None, None, True,
             )
         pool_lookup.assert_awaited_once()
         stats_lookup.assert_not_awaited()
         second.defer.assert_not_awaited()
         self.assertTrue(second.respond.call_args.kwargs["ephemeral"])
         self.assertIn("seconds", second.respond.call_args.args[0])
+
+    async def test_riot_trouble_during_a_lookup_starts_no_cooldown(self):
+        for _attempt in range(2):
+            with patch("bot_app.commands.champ_roles.log_command"), patch(
+                "bot_app.commands.shared.target_for", new=AsyncMock(side_effect=RiotUnavailableError())
+            ), self.assertRaises(RiotUnavailableError):
+                await ChampionPoolCommands.champ_roles.callback(MagicMock(), context())
+        self.assertEqual((self.limiter.active, self.limiter.next_start), ({}, {}))
 
     async def test_stats_scan_remains_blocked_after_minute_until_finished(self):
         started, finish = asyncio.Event(), asyncio.Event()
@@ -52,41 +68,93 @@ class HistoryScanLimitTests(unittest.IsolatedAsyncioTestCase):
 
         target = SimpleNamespace(puuid="p", server="NA", riot_id="Player#NA")
         cog = ChampStatsCommands(MagicMock())
-        with patch("bot_app.commands.buildstats.log_command"), patch(
-            "bot_app.commands.buildstats.target_for", new=AsyncMock(return_value=target)
-        ), patch("bot_app.commands.buildstats.ddragon.catalog") as catalog, patch.object(
+        with patch("bot_app.commands.champ_builds.log_command"), patch(
+            "bot_app.commands.shared.target_for", new=AsyncMock(return_value=target)
+        ), patch("bot_app.commands.champ_builds.ddragon.catalog") as catalog, patch.object(
             cog, "_finish_scan", side_effect=scan
         ), patch.object(history_scan_limit, "monotonic", return_value=100) as now:
             catalog.return_value.by_query.return_value = SimpleNamespace(name="Garen")
-            task = asyncio.create_task(ChampStatsCommands.buildstats.callback(
-                cog, context(), "Garen", None, None, None, False, None, None, True, None,
+            task = asyncio.create_task(ChampStatsCommands.champ_builds.callback(
+                cog, context(), "Garen", None, None, None, False, None, None, True,
             ))
             try:
                 await asyncio.wait_for(started.wait(), 2)
                 now.return_value = 161
-                blocked = context()
-                await ChampionPoolCommands.championrecord.callback(MagicMock(), blocked)
-                self.assertIn("still running", blocked.respond.call_args.args[0])
-                self.assertTrue(blocked.respond.call_args.kwargs["ephemeral"])
+                self.assertIn("still running", self.limiter.acquire(1))  # What /winrate is told.
                 self.assertIsNone(self.limiter.acquire(2))
             finally:
                 finish.set()
                 await task
             self.assertIsNone(self.limiter.acquire(1))
 
-    async def test_failure_releases_slot_but_retains_cooldown(self):
+    async def test_only_a_result_keeps_the_cooldown(self):
+        """An error or a scan without a result frees the user at once."""
+        outcome = AsyncMock()
+
         @history_scan_limit.limit_history_scan
-        async def fail(self, ctx):
-            raise RuntimeError("scan failed")
+        async def scan(self, ctx):
+            return await outcome()
 
         with patch.object(history_scan_limit, "monotonic", return_value=100) as now:
+            outcome.side_effect = RuntimeError("scan failed")
             with self.assertRaises(RuntimeError):
-                await fail(None, context())
+                await scan(None, context())
+            outcome.side_effect = asyncio.CancelledError
+            with self.assertRaises(asyncio.CancelledError):
+                await scan(None, context())
+            outcome.side_effect, outcome.return_value = None, False
+            await scan(None, context())
+            self.assertEqual((self.limiter.active, self.limiter.next_start), ({}, {}))
+            outcome.return_value = True
+            await scan(None, context())
             self.assertNotIn(1, self.limiter.active)
             self.assertIn("60 seconds", self.limiter.acquire(1))
             now.return_value = 160
             self.assertIsNone(self.limiter.acquire(1))
 
+    async def run_command(self, name, *, target=None, scan=None):
+        """Run one real scan command and return whether the user must now wait."""
+        message = MagicMock(id=5)
+        message.edit = AsyncMock()
+        message.channel.fetch_message = AsyncMock(return_value=message)
+        message.channel.get_partial_message.return_value.edit = AsyncMock()
+        ctx = context()
+        ctx.respond.return_value = message
+        module = f"bot_app.commands.{name}"
+        view = MagicMock()
+        view.return_value.render.return_value = (MagicMock(), None)
+        with patch(f"{module}.log_command"), patch(
+            f"{module}.target_or_reply", new=AsyncMock(return_value=target)
+        ), patch(f"{module}.run_background", new=AsyncMock(side_effect=scan)), patch(
+            "bot_app.ddragon.catalog"
+        ) as catalog, patch(f"{module}.remember_view_state", new=AsyncMock(), create=True), patch(
+            f"{module}.WinrateView", view, create=True
+        ), patch(f"{module}.ChampStatsView", view, create=True), patch(
+            f"{module}._stats_embed", create=True
+        ):
+            catalog.return_value.by_query.return_value = SimpleNamespace(name="Garen")
+            if name == "champ_roles":
+                await ChampionPoolCommands.champ_roles.callback(MagicMock(), ctx)
+            elif name == "winrate":
+                await WinrateCommands.winrate.callback(None, ctx)
+            else:
+                await ChampStatsCommands.champ_builds.callback(
+                    ChampStatsCommands(MagicMock()), ctx, "Garen", None, None, None, False, None, None, True)
+        self.assertEqual(self.limiter.active, {})
+        waiting = 1 in self.limiter.next_start
+        self.limiter.next_start.clear()
+        return waiting
+
+    async def test_each_command_keeps_the_cooldown_only_after_a_result(self):
+        target = Target("p", "NA1", "Player#NA1")
+        reports = {"champ_roles": ([], 0, 0, False), "champ_builds": MagicMock(), "winrate": {}}
+        for name, report in reports.items():
+            with self.subTest(name):
+                self.assertFalse(await self.run_command(name))
+                with patch(f"bot_app.commands.{name}.LOGGER"):
+                    self.assertFalse(await self.run_command(
+                        name, target=target, scan=RiotAPIError("Riot is down")))
+                self.assertTrue(await self.run_command(name, target=target, scan=[report]))
 
     async def test_owner_bypasses_cooldown_but_not_active_scan(self):
         started, finish = asyncio.Event(), asyncio.Event()

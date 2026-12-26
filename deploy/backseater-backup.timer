@@ -1,0 +1,9 @@
+[Unit]
+Description=Nightly Backseater.gg backup
+
+[Timer]
+OnCalendar=*-*-* 13:30:00 UTC
+Persistent=true
+
+[Install]
+WantedBy=timers.target

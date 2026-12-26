@@ -12,29 +12,31 @@ from typing import Any
 
 import discord
 
+from ..account_labels import account_labels
 from ..config import ConfigError, get_settings
-from ..domain.players import Target
+from ..players import Target
 from ..queues import current_queue_names
+from ..request_priority import carry_priority
 from ..render import make_embed, profile_author_icon
-from ..services.riot_api import get_client
+from ..riot import find_puuid, get_client
 from ..routing import (
     SERVERS,
     lookup_platforms,
+    not_found_text,
     opgg_url,
     split_riot_id,
 )
 from ..store import (
+    Account,
+    accounts_of,
     load_accounts,
     load_teammates,
     load_tft_accounts,
+    main_account,
     remember_embed_button_state,
 )
-from ..timeline import participant_at_slot
 
 LOGGER = logging.getLogger(__name__)
-MATCH_POSITION_DESCRIPTION = (
-    "Player slot: 1-5 blue Top→Support, 6-10 red Top→Support"
-)
 _RIOT_COMMAND_EXECUTOR = ThreadPoolExecutor(
     max_workers=8, thread_name_prefix="riot-command"
 )
@@ -50,18 +52,36 @@ def game_mode_choices(_ctx: discord.AutocompleteContext) -> tuple[str, ...]:
     return current_queue_names()
 
 
+def _invoked_command(ctx: Any) -> Any:
+    """The command being run, looking inside a group.
+
+    Pycord runs the logging hook for a group before it picks the subcommand, so
+    ``ctx.command`` is still the group then.
+    """
+    command = getattr(ctx, "command", "unknown")
+    subcommands = getattr(command, "subcommands", None)
+    options = getattr(ctx, "selected_options", None)
+    if isinstance(subcommands, list) and isinstance(options, list) and options:
+        return next((item for item in subcommands if item.name == options[0].get("name")), command)
+    return command
+
+
 def log_command(ctx: Any, **fields: Any) -> None:
-    """Record one invocation with every argument present in Discord's payload."""
+    """Log the merged invocation options, using only lengths for private text."""
     if getattr(ctx, "_debug_command_logged", False):
         return
     supplied_fields = command_option_fields(ctx)
     supplied_fields.update(fields)
+    command = _invoked_command(ctx)
+    if getattr(command, "name", command) == "msg" and "message" in supplied_fields:
+        value = supplied_fields.pop("message")
+        if isinstance(value, str):
+            supplied_fields["message_length"] = len(value)
     supplied = " | ".join(
         f"{key}={value}"
         for key, value in supplied_fields.items()
         if value is not None
     )
-    command = getattr(ctx, "command", "unknown")
     author = getattr(ctx, "author", "unknown")
     channel = getattr(ctx, "channel", "unknown")
     LOGGER.info(
@@ -146,10 +166,10 @@ def supplied_options_text(ctx: Any) -> str:
 
 
 def log_command_completion(ctx: Any) -> None:
-    """Write a DEBUG completion line for every successfully parsed command."""
+    """Log how long every parsed command took, without naming anyone."""
     started = getattr(ctx, "_debug_command_started_at", None)
     elapsed_ms = (time.perf_counter() - started) * 1000 if started else 0
-    LOGGER.debug("/%s completed in %.0fms", getattr(ctx, "command", "unknown"), elapsed_ms)
+    LOGGER.info("/%s completed in %.0fms", getattr(ctx, "command", "unknown"), elapsed_ms)
 
 
 def log_command_error(ctx: Any, error: Exception) -> None:
@@ -174,14 +194,6 @@ async def remember_view_state(message: Any, kind: str, payload: dict[str, Any]) 
         await asyncio.to_thread(
             remember_embed_button_state, message.id, message.channel.id, kind, payload
         )
-
-
-def match_reference_index(reference: str | None) -> int | None:
-    """Return the zero-based recent-match index for numeric references."""
-    if reference is None or not reference.isdigit():
-        return None
-    number = int(reference)
-    return number - 1 if 1 <= number <= 20 else None
 
 
 def _tracked_players_in_participants(
@@ -236,43 +248,26 @@ def tracked_tft_players_in_lobby(
     return players
 
 
-def target_at_match_position(
-    match: dict[str, Any], position: int | None, server: str
-) -> Target | None:
-    """Build a command target from a match's blue/red role slot.
-
-    Slots 1-5 are blue Top, Jungle, Mid, ADC, and Support; slots 6-10
-    repeat that order for red.  The match's platform remains authoritative
-    for follow-up Riot calls such as champion mastery.
-    """
-    participant = participant_at_slot(match, position)
-    if participant is None or not participant.get("puuid"):
-        return None
-    name = (
-        participant.get("riotIdGameName")
-        or participant.get("summonerName")
-        or "Unknown player"
-    )
-    tag_line = participant.get("riotIdTagline")
-    return Target(
-        puuid=str(participant["puuid"]),
-        server=server,
-        riot_id=f"{name}#{tag_line}" if tag_line else str(name),
-    )
-
-
-async def target_at_latest_match_position(
-    target: Target, position: int
-) -> Target | None:
-    """Resolve a role slot from ``target``'s most recent match."""
+async def recent_match_id(target: Target, index: int = 0, *, tft: bool = False) -> str | None:
+    """Return the ID of a player's recent game (0 is the latest), or None without one."""
     client = get_client()
     match_ids = await riot_to_thread(
-        client.match_ids, target.puuid, target.server, count=1
+        client.tft_match_ids if tft else client.match_ids, target.puuid, target.server, count=index + 1
     )
-    if not match_ids:
-        return None
-    match = await riot_to_thread(client.match, match_ids[0], target.server)
-    return target_at_match_position(match, position, target.server)
+    return match_ids[index] if index < len(match_ids) else None
+
+
+async def latest_match_id_or_reply(
+    ctx: Any, target: Target, *, tft: bool = False, missing: str = "No matching game found.",
+) -> str | None:
+    """Return the ID of a player's latest game, or say there is none and return None.
+
+    Riot errors are left to the command, which has its own wording.
+    """
+    selected = await recent_match_id(target, tft=tft)
+    if selected is None:
+        await ctx.respond(embed=make_embed(missing))
+    return selected
 
 
 def _discord_user_id(user: Any) -> str | None:
@@ -289,16 +284,79 @@ def _discord_user_id(user: Any) -> str | None:
     return match.group(1) if match else None
 
 
+def account_target(account: Account, *, include_icon: bool = True) -> Target:
+    """Build a command target from a saved account, without Riot requests."""
+    return Target(
+        puuid=account.puuid,
+        server=account.server,
+        riot_id=account.riot_id,
+        icon_url=profile_author_icon(account.puuid, account.server) if include_icon else None,
+    )
+
+
+def named_account(accounts: Any, name: str) -> Account | None:
+    """Find an account by Riot ID, or by its name alone when only one has it."""
+    wanted = name.strip().casefold()
+    full = [item for item in accounts if item.riot_id.casefold() == wanted]
+    short = [item for item in accounts if item.riot_id.rpartition("#")[0].casefold() == wanted]
+    matches = full or short
+    return matches[0] if len(matches) == 1 else None
+
+
+def tracked_by_name(accounts: Any, name: str, server: str | None = None) -> Account | None:
+    """Find a tracked account by its name without the tag, ignoring case.
+
+    When several share the name, one on ``server`` comes first, then someone's
+    main over alts and accounts with no owner, then one with the NA1 tag, then the
+    first Riot ID in alphabetical order.
+    """
+    wanted = name.strip().casefold()
+
+    def preference(account: Account) -> tuple[bool, bool, bool, str]:
+        """Sort key; False sorts before True."""
+        riot_id = account.riot_id.casefold()
+        return account.server != server, not account.main, not riot_id.endswith("#na1"), riot_id
+
+    matches = [item for item in accounts if item.riot_id.rpartition("#")[0].casefold() == wanted]
+    return min(matches, key=preference, default=None)
+
+
+async def account_choices(
+    ctx: discord.AutocompleteContext, *, unlinked: bool = False
+) -> list[discord.OptionChoice]:
+    """Suggest the linked accounts of the ``user`` already entered, or the caller's.
+
+    With ``unlinked``, tracked accounts that belong to nobody follow the caller's.
+    """
+    user = (getattr(ctx, "options", None) or {}).get("user")
+    tracked = await asyncio.to_thread(load_accounts)
+    accounts = accounts_of(tracked, _discord_user_id(user or ctx.interaction.user))
+    typed = str(ctx.value or "").strip().casefold()
+    labels = account_labels([(item.riot_id, item.main) for item in accounts])
+    if unlinked and not user:
+        loose = sorted(
+            (item for item in tracked.values() if not item.owner),
+            key=lambda item: item.riot_id.casefold(),
+        )
+        accounts += loose
+        labels += [f"Unlinked: {item.riot_id}"[:100] for item in loose]
+    return [
+        discord.OptionChoice(name=label, value=item.riot_id)
+        for label, item in zip(labels, accounts)
+        if typed in item.riot_id.casefold() or typed in label.casefold()
+    ][:25]  # Discord's limit
+
+
 def _linked_target(identifier: str | None, *, include_icon: bool = True) -> Target | None:
     """Resolve a stored account by Discord user id.
 
-    A tracked account wins; failing that, a teammate PUUID tied
+    The user's main tracked account wins; failing that, a teammate PUUID tied
     to the same Discord user is used, so a ``username`` mention of a teammate
     resolves even though the pollers never track them.
     """
     if not identifier:
         return None
-    account = load_accounts().get(identifier)
+    account = main_account(load_accounts(), identifier)
     if account is None:
         account = next(
             (
@@ -308,18 +366,7 @@ def _linked_target(identifier: str | None, *, include_icon: bool = True) -> Targ
             ),
             None,
         )
-    if account is None:
-        return None
-    return Target(
-        puuid=account.puuid,
-        server=account.server,
-        riot_id=account.riot_id,
-        icon_url=(
-            profile_author_icon(account.puuid, account.server)
-            if include_icon
-            else None
-        ),
-    )
+    return account_target(account, include_icon=include_icon) if account else None
 
 
 def _summoner_target(
@@ -329,15 +376,14 @@ def _summoner_target(
     *,
     include_icon: bool = True,
 ) -> Target | None:
-    """Resolve a riot id directly, sweeping every platform for its owner."""
+    """Resolve a riot id directly, sweeping every platform for its owner.
+
+    ``RiotUnavailableError`` is left to the global command error handler, so None
+    always means that Riot has no such player.
+    """
     lookup_servers = lookup_platforms(server)
     client = get_client()
-    puuid = None
-    for candidate in lookup_servers:
-        puuid = client.puuid(summoner or "", tag or candidate, candidate)
-        if puuid is not None:
-            LOGGER.debug("_summoner_target: found puuid for %s#%s via %s", summoner, tag or candidate, candidate)
-            break
+    puuid = find_puuid(client, summoner or "", tag, server)
     if puuid is None:
         LOGGER.debug("_summoner_target: no puuid found for %s across %s", summoner, lookup_servers)
         return None
@@ -370,12 +416,14 @@ def resolve_username(
     *,
     include_icon: bool = True,
 ) -> Target | None:
-    """Work out which account a single combined ``username`` option refers to.
+    """Work out which account a command's ``username`` option refers to.
 
-    With nothing supplied, this falls back to the caller's own linked
-    account. A Discord mention (Discord renders a typed ``@name`` inside a
-    string option as ``<@id>``) is looked up directly against tracked
-    accounts. Other values are treated as Riot IDs. Whitespace around the
+    An empty ``username`` or a Discord user means that person's main, and a Riot ID
+    means exactly that account. A Discord mention (Discord renders a typed ``@name``
+    inside a string option as ``<@id>``) is looked up directly against tracked accounts. A name without a tag means the
+    tracked account with that name (``tracked_by_name``), unless ``server`` asks
+    for another server. Other values are looked up at Riot; there a missing tag is
+    taken to be the platform's own, so NA1 first by default. Whitespace around the
     ``#`` separator is trimmed, including a pasted line break. A supplied server only
     decides which platform is tried first: NA, EUW, and KR are always swept
     afterwards, so a mis-specified server still finds the account. Which
@@ -392,12 +440,23 @@ def resolve_username(
         LOGGER.debug("resolve_username: %s is a Discord mention, looking up tracked account", username)
         return _linked_target(_discord_user_id(username), include_icon=include_icon)
 
-    name, tag = split_riot_id(username, None)
-    if server is None and tag and tag.upper() in SERVERS:
-        LOGGER.debug("resolve_username: treating tag %s as a server, not a riot tagline", tag)
-        server, tag = tag.upper(), None
+    if "#" not in username:
+        tracked = tracked_by_name(load_accounts().values(), username, server)
+        if tracked is not None and server in (None, tracked.server):
+            LOGGER.debug("resolve_username: %s is tracked as %s", username, tracked.riot_id)
+            return account_target(tracked, include_icon=include_icon)
+
+    name, tag, server = _typed_riot_id(username, server)
     LOGGER.debug("resolve_username: resolving riot id name=%s tag=%s server=%s", name, tag, server)
     return _summoner_target(server, name, tag, include_icon=include_icon)
+
+
+def _typed_riot_id(username: str, server: str | None) -> tuple[str, str | None, str | None]:
+    """Read ``(name, tag, server)``; a server code as the tag means that server."""
+    name, tag = split_riot_id(username, None)
+    if server is None and tag and tag.upper() in SERVERS:
+        server, tag = tag.upper(), None
+    return name or "", tag or None, server
 
 
 def _resolved_target(puuid: str, server: str, *, include_icon: bool = True) -> Target:
@@ -427,6 +486,16 @@ async def target_for(
         username,
         include_icon=include_icon,
     )
+
+
+async def target_or_reply(
+    ctx: Any, server: str | None, username: str | None, **options: Any
+) -> Target | None:
+    """Resolve a player, or send the shared "no such player" reply and return None."""
+    target = await target_for(ctx, server, username, **options)
+    if target is None:
+        await ctx.respond(embed=not_found_embed(username, server, ctx=ctx))
+    return target
 
 
 def resolve_tft_username(
@@ -505,7 +574,7 @@ async def riot_to_thread(function, /, *args, **kwargs):
     """
     loop = asyncio.get_running_loop()
     return await loop.run_in_executor(
-        _RIOT_COMMAND_EXECUTOR, functools.partial(function, *args, **kwargs)
+        _RIOT_COMMAND_EXECUTOR, carry_priority(functools.partial(function, *args, **kwargs))
     )
 
 
@@ -523,8 +592,8 @@ def not_found_embed(
 ) -> discord.Embed:
     """The shared "no such player" reply, echoing the caller's own options back.
 
-    Pass ``ctx`` so the embed can list every option that was actually
-    supplied; without it the message names only the platforms searched.
+    It names the full Riot IDs that were tried. Pass ``ctx`` so the embed can
+    also list every option that was actually supplied.
     """
     if username is None or is_discord_mention(username):
         LOGGER.info("Lookup failed: Discord user %s has no tracked Riot account", username)
@@ -532,15 +601,9 @@ def not_found_embed(
             "That Discord user has no tracked Riot account."
             + supplied_options_text(ctx)
         )
-    name, tag = split_riot_id(username, None)
-    if server is None and tag and tag.upper() in SERVERS:
-        server, tag = tag.upper(), None
-    who = f"{name}#{tag}" if name and tag else (name or "That account")
-    LOGGER.info("Lookup failed: %s not found on %s", who, searched_servers(server))
-    return make_embed(
-        f"{who} could not be found on {searched_servers(server)}."
-        + supplied_options_text(ctx)
-    )
+    text = not_found_text(*_typed_riot_id(username, server))
+    LOGGER.info("Lookup failed: %s", text)
+    return make_embed(text + supplied_options_text(ctx))
 
 
 def set_player_author(

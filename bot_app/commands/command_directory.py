@@ -1,4 +1,4 @@
-"""Shared registered-command discovery for the League and TFT directories."""
+"""Registered-command discovery for the League and TFT pages of ``/help``."""
 
 from __future__ import annotations
 
@@ -7,34 +7,41 @@ from collections.abc import Iterable
 import discord
 
 from ..render import make_embed
+from .disabled import PLAYER_GROUP
 
 
 # Categories determine presentation only; the registered tree remains the source
-# of membership and descriptions. Unknown commands appear under Other unless
-# explicitly excluded from the League directory.
-_LEAGUE_DIRECTORY_EXCLUSIONS = frozenset({"flake"})
+# of membership and descriptions. Unknown commands appear under Other.
 _LEAGUE_GROUPS = (
-    ("Players & Accounts", ("profile", "opgg", "livegame", "accounts", "add")),
+    ("Players & Accounts", ("profile", "live-game")),
     (
         "Matches & Analysis",
-        ("match", "matchhistory", "matchlist", "timeline", "laning", "jungleproximity"),
+        ("match", "match-history", "match-stats", "lane-compare", "jungle-lanes"),
     ),
     (
         "Champions & Builds",
-        ("mastery", "champ", "championrecord", "buildstats", "matchups", "trends", "coachless"),
+        ("mastery", PLAYER_GROUP, "trends"),
     ),
-    ("Ranks & Records", ("today", "lpgraph", "leaderboard", "bestplayer", "winrate", "duo", "party", "synergy", "dailyrecap")),
-    ("Community & Setup", ("setchannel", "setworldschannel", "unsetchannel")),
+    ("Ranks & Records", ("today", "lp-graph", "leaderboard", "winrate", "group-champs", "daily-recap")),
+    ("Community & Setup", ("channel", "set-worlds-channel")),
     (
         "Guides & Riot Info",
-        ("help", "emoji", "leaguecommands", "patchnotes", "worlds", "stats", "bracket", "rotation", "serverstatus"),
+        ("help", "commands", "emoji", "patch-notes", "worlds", "stats", "bracket", "rotation", "server-status"),
     ),
 )
 _TFT_GROUPS = (
-    ("Accounts", ("tftadd", "tftupdate")),
-    ("Matches", ("tftmatch", "tftmatchhistory")),
-    ("Ranks", ("tftlpgraph",)),
-    ("Guide", ("tftcommands",)),
+    ("Accounts", ("tft-add", "tft-update")),
+    ("Matches", ("tft-match", "tft-match-history")),
+    ("Ranks", ("tft-lp-graph",)),
+)
+
+
+_OWNER_GROUPS = (
+    ("Accounts", ("account add", "account list", "account remove", "account set-main",
+                  "tft-add", "tft-update", "owner reload")),
+    ("Messages", ("owner msg", "owner purge")),
+    ("Debug", ("owner-debug start", "owner-debug end")),
+    ("Bot", ("owner disabled", "owner help")),
 )
 
 
@@ -44,6 +51,20 @@ def is_owner_only(command: discord.ApplicationCommand) -> bool:
         getattr(check, "__qualname__", "").startswith("is_owner")
         for check in getattr(command, "checks", [])
     )
+
+
+def owner_only_commands(
+    bot: discord.Bot,
+) -> tuple[discord.SlashCommand | discord.SlashCommandGroup, ...]:
+    """List each owner command or subcommand once across guild-specific registrations."""
+    unique: dict[str, discord.SlashCommand | discord.SlashCommandGroup] = {}
+    for command in bot.application_commands:
+        if isinstance(
+            command, (discord.SlashCommand, discord.SlashCommandGroup)
+        ) and is_owner_only(command):
+            for entry in getattr(command, "subcommands", ()) or (command,):
+                unique.setdefault(entry.qualified_name, entry)
+    return tuple(command for _, command in sorted(unique.items()))
 
 
 def public_commands(
@@ -83,28 +104,13 @@ def _chunks(lines: Iterable[str], limit: int = 1024) -> tuple[str, ...]:
     return tuple(chunks)
 
 
-def build_game_command_directory(bot: discord.Bot, *, tft: bool) -> discord.Embed:
-    """Group public commands by topic without introductory prose; new names use Other."""
-    game = "TFT" if tft else "League"
-    commands = tuple(
-        command for command in public_commands(bot, tft=tft)
-        if tft or command.qualified_name not in _LEAGUE_DIRECTORY_EXCLUSIONS
-    )
+def _add_grouped(embed, groups, commands, describe) -> None:
+    """Add one field per topic, in order; names in no topic go under Other."""
     by_name = {command.qualified_name: command for command in commands}
-    embed = make_embed(
-        "",
-        title=f"{game} Commands",
-    )
-    if not commands:
-        embed.add_field(name="Commands", value="No commands are registered.", inline=False)
-        return embed
 
     def add_group(name: str, selected: Iterable[discord.ApplicationCommand]) -> None:
         """Split a topic only between commands to respect field-value limits."""
-        lines = (
-            f"**`/{command.qualified_name}`** — {command.description}"
-            for command in selected
-        )
+        lines = (f"**`/{command.qualified_name}`** — {describe(command)}" for command in selected)
         for index, chunk in enumerate(_chunks(lines)):
             embed.add_field(
                 name=name if index == 0 else f"{name} (continued)",
@@ -113,11 +119,36 @@ def build_game_command_directory(bot: discord.Bot, *, tft: bool) -> discord.Embe
             )
 
     seen: set[str] = set()
-    for category, names in _TFT_GROUPS if tft else _LEAGUE_GROUPS:
+    for category, names in groups:
         selected = [by_name[name] for name in names if name in by_name]
         seen.update(command.qualified_name for command in selected)
         add_group(category, selected)
-    add_group(
-        "Other", (command for command in commands if command.qualified_name not in seen)
+    add_group("Other", (command for command in commands if command.qualified_name not in seen))
+
+
+def build_owner_command_directory(bot: discord.Bot) -> discord.Embed:
+    """Group every owner-only command by what it does, laid out like /help."""
+    embed = make_embed("", title="Owner Commands")
+    commands = owner_only_commands(bot)
+    if not commands:
+        embed.add_field(name="Commands", value="No owner-only commands are registered.", inline=False)
+    _add_grouped(embed, _OWNER_GROUPS, commands,
+                 lambda command: command.description.removesuffix(" (owner only)"))
+    return embed
+
+
+def build_game_command_directory(bot: discord.Bot, *, tft: bool) -> discord.Embed:
+    """Group public commands by topic without introductory prose; new names use Other."""
+    game = "TFT" if tft else "League"
+    commands = public_commands(bot, tft=tft)
+    embed = make_embed(
+        "",
+        title=f"{game} Commands",
     )
+    if not commands:
+        embed.add_field(name="Commands", value="No commands are registered.", inline=False)
+        return embed
+
+    _add_grouped(embed, _TFT_GROUPS if tft else _LEAGUE_GROUPS, commands,
+                 lambda command: command.description)
     return embed

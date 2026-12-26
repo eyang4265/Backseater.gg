@@ -6,6 +6,7 @@ import logging
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
 
+from .request_priority import carry_priority
 from .riot import get_client
 from .store import Account, load_accounts, update_accounts
 
@@ -44,10 +45,10 @@ def refresh_riot_ids() -> RiotIdRefresh:
 
     changed_ids: dict[str, tuple[str, str]] = {}
     with ThreadPoolExecutor(max_workers=min(_REFRESH_WORKERS, len(accounts))) as pool:
-        for account, riot_id in pool.map(resolve, accounts.values()):
+        for account, riot_id in pool.map(carry_priority(resolve), accounts.values()):
             if riot_id is None:
                 result.failed.append(
-                    f"<@{account.discord_id}>: could not update {account.riot_id}"
+                    f"<@{account.owner or account.discord_id}>: could not update {account.riot_id}"
                 )
                 LOGGER.debug("Riot id refresh failed for %s", account.riot_id)
             elif riot_id != account.riot_id:

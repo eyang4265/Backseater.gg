@@ -1,9 +1,10 @@
-"""Player lookup commands and the shared player cog."""
+"""The public ``/profile`` and ``/live-game`` commands."""
 
 from __future__ import annotations
 
 import asyncio
 import logging
+from dataclasses import replace
 
 import discord
 from discord.ext import commands
@@ -15,6 +16,7 @@ from ...announce import (
     format_live_game,
     remember_live_game_view_state,
 )
+from ...announcement_models import LiveGameAnnouncement
 from ...emoji import champion_emoji, prefixed
 from ...queues import FLEX_QUEUE_ID, SOLO_QUEUE_ID
 from ...ranks import RankSnapshot, fetch_ranks
@@ -22,28 +24,28 @@ from ...store import load_accounts, load_tft_accounts
 from ...render import (
     make_embed,
     rank_text,
+    winrate_text,
 )
-from ...services.riot_api import RiotAPIError, get_client
+from ...riot import RiotAPIError, get_client
+from ..account_switch import announcement_switch, renders, send_player_reply
 from ..shared import (
+    target_or_reply,
     GUILD_IDS,
-    MATCH_POSITION_DESCRIPTION,
     SERVERS,
     log_command,
-    not_found_embed,
     set_player_author,
-    target_at_latest_match_position,
-    target_for,
     tracked_players_in_lobby,
+    riot_to_thread,
 )
-from .matchhistory import MatchHistoryCommands
+from .match_history import MatchHistoryCommands
 
 LOGGER = logging.getLogger(__name__)
 
 _TOP_MASTERY_COUNT = 3
 
 
-def _tft_rank_line(target) -> str | None:
-    """A ``**TFT:** …`` line, only when the account has a TFT ranked standing.
+def _tft_rank_value(target) -> str | None:
+    """The TFT field's value, only when the account has a TFT ranked standing.
 
     Needs the separately resolved TFT PUUID, so it applies only to accounts
     linked through the TFT registry. Returns ``None`` — and the caller adds
@@ -72,52 +74,136 @@ def _tft_rank_line(target) -> str | None:
     )
     if entry is None:
         return None
-    text = rank_text(RankSnapshot.from_entry(entry), with_winrate=True)
-    return f"**TFT:** {text}" if text else None
+    return _rank_value(RankSnapshot.from_entry(entry))
 
 
-def _record_text(snapshot: RankSnapshot | None) -> str | None:
-    """Handle text."""
-    if snapshot is None or snapshot.winrate is None:
+def _rank_value(snapshot: RankSnapshot | None) -> str | None:
+    """Rank and LP, then the record and win rate below. None when unranked."""
+    standing = rank_text(snapshot, bold=True)
+    if standing is None:
         return None
-    return f"{snapshot.wins}W {snapshot.losses}L ({snapshot.winrate * 100:.2f}%)"
+    winrate = winrate_text(snapshot)
+    if winrate is None:
+        return standing
+    return f"{standing}\n{snapshot.wins}W {snapshot.losses}L · {winrate}"
+
+
+def _top_mastery_lines(target) -> list[str]:
+    """One line per top champion, or an empty list when the lookup fails."""
+    try:
+        masteries = get_client().top_champion_masteries(
+            target.puuid, target.server, count=_TOP_MASTERY_COUNT
+        )
+    except RiotAPIError as error:
+        LOGGER.warning(
+            "Could not fetch top masteries for %s: %s", target.puuid, error
+        )
+        return []
+
+    catalog = ddragon.catalog()
+    lines = []
+    for entry in masteries:
+        champion = catalog.by_key(entry.get("championId")) if catalog else None
+        name = champion.name if champion else f"Champion {entry.get('championId')}"
+        lines.append(
+            f"{prefixed(champion_emoji(champion), f'**{name}**')} · {entry.get('championPoints', 0):,} pts"
+        )
+    return lines
+
+
+@renders("profile")
+async def _profile_reply(target):
+    """Build one account's profile: level, ranked columns, then top champions.
+
+    Phones stack the ranked columns, so a blank line after Solo separates it from Flex.
+    """
+    client = get_client()
+    level, ranks = await asyncio.gather(
+        riot_to_thread(client.summoner_level, target.puuid, target.server),
+        riot_to_thread(fetch_ranks, target.puuid, target.server),
+    )
+    embed = make_embed(f"Level {level}")
+
+    ranks = ranks or {}
+    for queue_id, label, gap in (
+        (SOLO_QUEUE_ID, "Ranked Solo", "\n\u200b"),
+        (FLEX_QUEUE_ID, "Ranked Flex", ""),
+    ):
+        value = _rank_value(ranks.get(queue_id)) or "Unranked"
+        embed.add_field(name=label, value=value + gap, inline=True)
+
+    tft_value = await riot_to_thread(_tft_rank_value, target)
+    if tft_value:
+        embed.add_field(name="TFT", value=tft_value, inline=True)
+
+    mastery_lines = await riot_to_thread(_top_mastery_lines, target)
+    if mastery_lines:
+        embed.add_field(name="Top Champions", value="\n".join(mastery_lines), inline=False)
+
+    set_player_author(embed, target)
+    LOGGER.info("Sent profile for %s (level %s)", target.riot_id, level)
+    return {"embed": embed}
+
+
+async def live_lobby(target) -> LiveGameAnnouncement | None:
+    """Format an account's running game, naming the person's other accounts if any.
+
+    Returns None when the account is not in a game.
+    """
+    try:
+        game = await riot_to_thread(get_client().active_game, target.puuid, target.server)
+    except RiotAPIError as error:
+        LOGGER.info("Live game lookup failed for %s: %s", target.riot_id, error)
+        raise RiotAPIError(f"Could not check live game status: {error}") from error
+    if game is None or not any(
+        p.get("puuid") == target.puuid for p in game.get("participants", []) or []
+    ):
+        LOGGER.debug("%s is not currently in a game", target.riot_id)
+        return None
+    try:
+        players = await asyncio.to_thread(tracked_players_in_lobby, game, target)
+        announcement = await riot_to_thread(format_live_game, game, players)
+        if announcement is None:
+            raise RiotAPIError("Could not find the target in the live game")
+    except RiotAPIError as error:
+        LOGGER.info("Could not build the live lobby of %s: %s", target.riot_id, error)
+        raise RiotAPIError(f"Could not fetch lobby details: {error}") from error
+    return replace(
+        announcement, account_switch=await asyncio.to_thread(announcement_switch, target.puuid)
+    )
+
+
+def not_in_game_embed(target) -> discord.Embed:
+    """Say that an account has no running game."""
+    return make_embed(f"**{target.riot_id}** is not currently in a game.")
+
+
+def name_lobby(embed: discord.Embed, target) -> None:
+    """Head a live post with the account it was made for."""
+    set_player_author(embed, target, name=f"{target.riot_id}'s Lobby")
+
+
+@renders("live-game")
+async def _live_game_reply(target):
+    """Build an account's lobby like an automatic live post, or say it has no game."""
+    announcement = await live_lobby(target)
+    if announcement is None:
+        return {"embed": not_in_game_embed(target)}
+    embed = await build_live_game_embed(announcement)
+    name_lobby(embed, target)
+
+    async def remember(message):
+        """Save the post the way automatic live posts are saved."""
+        await remember_live_game_view_state(message, message.channel.id, announcement)
+        LOGGER.info("Sent /live-game lobby for %s", target.riot_id)
+
+    return {"embed": embed, "view": LiveGameAnnouncementView(announcement), "remember": remember}
 
 
 class PlayerCommands(MatchHistoryCommands):
     def __init__(self, bot: discord.Bot) -> None:
         """Initialize the instance."""
         self.bot = bot
-
-    @discord.slash_command(
-        guild_ids=GUILD_IDS, description="Link to a player's OP.GG profile"
-    )
-    @discord.option("server", description="Server", choices=SERVERS, required=False)
-    @discord.option("username", description="League or Discord username (defaults to you)", required=False)
-    async def opgg(self, ctx, server, username):
-        """Link the embed title to the selected player’s OP.GG profile."""
-        log_command(ctx, server=server, username=username)
-        target = await target_for(ctx, server, username)
-        if target is None:
-            await ctx.respond(embed=not_found_embed(username, server, ctx=ctx))
-            return
-
-        url = target.opgg_url
-        if url is None:
-            LOGGER.debug("No OP.GG profile available for %s on %s", target.riot_id, target.server)
-            await ctx.respond(
-                embed=make_embed(
-                    f"No OP.GG profile is available for {target.riot_id} on {target.server}."
-                )
-            )
-            return
-        LOGGER.info("Sent OP.GG link for %s", target.riot_id)
-        embed = discord.Embed(
-            title=f"OP.GG — {target.riot_id}",
-            url=url,
-            color=discord.Color.blurple(),
-        )
-        set_player_author(embed, target)
-        await ctx.respond(embed=embed)
 
     @discord.slash_command(guild_ids=GUILD_IDS, description="Player Profile")
     @discord.option("server", description="Server", choices=SERVERS, required=False)
@@ -127,76 +213,20 @@ class PlayerCommands(MatchHistoryCommands):
         log_command(ctx, server=server, username=username)
         await ctx.defer()
 
-        target = await target_for(ctx, server, username)
+        target = await target_or_reply(ctx, server, username)
         if target is None:
-            await ctx.respond(embed=not_found_embed(username, server, ctx=ctx))
             return
 
-        client = get_client()
-        level, ranks = await asyncio.gather(
-            asyncio.to_thread(client.summoner_level, target.puuid, target.server),
-            asyncio.to_thread(fetch_ranks, target.puuid, target.server),
-        )
-        lines = [
-            f"**Level:** {level}",
-        ]
-
-        ranks = ranks or {}
-        for queue_id, label in (
-            (SOLO_QUEUE_ID, "Ranked Solo"),
-            (FLEX_QUEUE_ID, "Ranked Flex"),
-        ):
-            snapshot = ranks.get(queue_id)
-            lines.append(
-                f"**{label}:** {rank_text(snapshot, with_winrate=True) or 'Unranked'}"
-            )
-            record = _record_text(snapshot)
-            if record:
-                lines.append(f"**Record:** {record}")
-
-        tft_line = await asyncio.to_thread(_tft_rank_line, target)
-        if tft_line:
-            lines.append(tft_line)
-
-        mastery_lines = await asyncio.to_thread(self._top_mastery_lines, target)
-        if mastery_lines:
-            lines.append("\n**Top Champions:**\n" + "\n".join(mastery_lines))
-
-        embed = make_embed("\n".join(lines))
-        set_player_author(embed, target)
-        LOGGER.info("Sent profile for %s (level %s)", target.riot_id, level)
-        await ctx.respond(embed=embed)
-
-    @staticmethod
-    def _top_mastery_lines(target) -> list[str]:
-        """Handle mastery lines."""
-        try:
-            masteries = get_client().top_champion_masteries(
-                target.puuid, target.server, count=_TOP_MASTERY_COUNT
-            )
-        except RiotAPIError as error:
-            LOGGER.warning(
-                "Could not fetch top masteries for %s: %s", target.puuid, error
-            )
-            return []
-
-        catalog = ddragon.catalog()
-        lines = []
-        for entry in masteries:
-            champion = catalog.by_key(entry.get("championId")) if catalog else None
-            name = champion.name if champion else f"Champion {entry.get('championId')}"
-            lines.append(
-                f"{prefixed(champion_emoji(champion), name)} — {entry.get('championPoints', 0):,} pts"
-            )
-        return lines
+        await send_player_reply(ctx, "profile", target, await _profile_reply(target), {})
 
     @discord.slash_command(
+        name="live-game",
         guild_ids=GUILD_IDS,
         description="Show a live League lobby",
     )
     @discord.option("server", description="Server", choices=SERVERS, required=False)
     @discord.option("username", description="League or Discord username (defaults to you)", required=False)
-    async def livegame(self, ctx, server, username):
+    async def live_game(self, ctx, server, username):
         """The target's current League lobby through the shared renderer.
 
         Renders with the same embed and buttons as automatic live-game
@@ -206,125 +236,16 @@ class PlayerCommands(MatchHistoryCommands):
         log_command(ctx, server=server, username=username)
         await ctx.defer()
 
-        target = await target_for(ctx, server, username)
+        target = await target_or_reply(ctx, server, username)
         if target is None:
-            await ctx.respond(embed=not_found_embed(username, server, ctx=ctx))
             return
 
         try:
-            game = await asyncio.to_thread(
-                get_client().active_game, target.puuid, target.server
-            )
+            reply = await _live_game_reply(target)
         except RiotAPIError as error:
-            LOGGER.info("Live game lookup failed for %s: %s", target.riot_id, error)
-            await ctx.respond(
-                embed=make_embed(f"Could not check live game status: {error}")
-            )
+            await ctx.respond(embed=make_embed(str(error)))
             return
-
-        in_game = game is not None and any(
-            p.get("puuid") == target.puuid for p in game.get("participants", []) or []
-        )
-        if not in_game:
-            LOGGER.debug("%s is not currently in a game", target.riot_id)
-            await ctx.respond(
-                embed=make_embed(f"**{target.riot_id}** is not currently in a game.")
-            )
-            return
-
-        try:
-            lobby_players = await asyncio.to_thread(
-                tracked_players_in_lobby, game, target
-            )
-            announcement = await asyncio.to_thread(
-                format_live_game,
-                game,
-                lobby_players,
-            )
-            if announcement is None:
-                raise RiotAPIError("Could not find the target in the live game")
-            embed = await build_live_game_embed(announcement)
-        except RiotAPIError as error:
-            LOGGER.info("Could not build live game embed for %s: %s", target.riot_id, error)
-            await ctx.respond(
-                embed=make_embed(f"Could not fetch lobby details: {error}")
-            )
-            return
-
-        set_player_author(embed, target, name=f"{target.riot_id}'s Lobby")
-        message = await ctx.respond(embed=embed, view=LiveGameAnnouncementView(announcement))
-        if message is not None:
-            await remember_live_game_view_state(message, message.channel.id, announcement)
-        LOGGER.info("Sent /livegame lobby for %s (%d tracked players)", target.riot_id, len(lobby_players))
-
-    @discord.slash_command(
-        guild_ids=GUILD_IDS, description="Recent match IDs for a tracked player"
-    )
-    @discord.option("server", description="Server", choices=SERVERS, required=False)
-    @discord.option("username", description="League or Discord username (defaults to you)", required=False)
-    @discord.option("position", int, description=MATCH_POSITION_DESCRIPTION, min_value=1, max_value=10, required=False)
-    async def matchlist(self, ctx, server, username, position):
-        """List matches for a direct target or a player in their latest match."""
-        log_command(ctx, server=server, username=username, position=position)
-        await ctx.defer()
-
-        target = await target_for(ctx, server, username)
-        if target is None:
-            await ctx.respond(embed=not_found_embed(username, server, ctx=ctx))
-            return
-        if position is not None:
-            try:
-                target = await target_at_latest_match_position(target, position)
-            except RiotAPIError as error:
-                await ctx.respond(embed=make_embed(f"Could not fetch the latest match: {error}"))
-                return
-            if target is None:
-                await ctx.respond(embed=make_embed(f"The latest match has no player in position {position}."))
-                return
-
-        try:
-            match_ids = await asyncio.to_thread(
-                get_client().match_ids, target.puuid, target.server
-            )
-        except RiotAPIError as error:
-            LOGGER.info("Match list fetch failed for %s: %s", target.riot_id, error)
-            await ctx.respond(embed=make_embed(f"Could not fetch match list: {error}"))
-            return
-
-        if not match_ids:
-            await ctx.respond(embed=make_embed("No matches found."))
-            return
-
-        embed = make_embed("\n".join(match_ids), title=f"Recent Matches — {target.riot_id}")
-        set_player_author(embed, target)
-        LOGGER.info("/matchlist | Sent %d match ids for %s", len(match_ids), target.riot_id)
-        await ctx.respond(embed=embed)
-
-    @discord.slash_command(
-        guild_ids=GUILD_IDS, description="Look up a player's PUUID (owner only)"
-    )
-    @commands.is_owner()
-    @discord.option("server", description="Server", choices=SERVERS, required=False)
-    @discord.option("username", description="League or Discord username (defaults to you)", required=False)
-    async def puuid(self, ctx, server, username):
-        """Resolve a player's PUUID.
-
-        Owner-only and ephemeral: a PUUID can be used to look someone up
-        through the Riot API directly, without going through this bot.
-        """
-        log_command(ctx, server=server, username=username)
-
-        target = await target_for(ctx, server, username)
-        if target is None:
-            await ctx.respond(
-                embed=not_found_embed(username, server, ctx=ctx), ephemeral=True
-            )
-            return
-
-        embed = make_embed(f"`{target.puuid}`", title=f"PUUID — {target.riot_id}")
-        set_player_author(embed, target)
-        LOGGER.info("Sent PUUID for %s", target.riot_id)
-        await ctx.respond(embed=embed, ephemeral=True)
+        await send_player_reply(ctx, "live-game", target, reply, {})
 
 
 def setup(bot: discord.Bot) -> None:

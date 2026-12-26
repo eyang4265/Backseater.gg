@@ -5,15 +5,20 @@ Explains the emojis used by the bot.
 Usage: `/emoji` (no options).
 
 The guide covers player markers (⭐, 👥, 😢, 🫂, 🤡), previous-game cues
-(👤, 😈, 🔄), streaks (🔥, 🥶), pentakills (🖐️), promotions/demotions (🎉, 📉), display
-menus, charts, item placeholders, Arena team colors, and original champion icons.
-🖐️ appears beside a featured player's K/D/A when Riot reports at least one
+(👤, 😈, 🔄), streaks (🔥, 🥶), pentakills (🖐️), promotions/demotions (🎉, 📉),
+daily recap LP squares (🟦, 🟥), display menus, charts, item placeholders, Arena team colors (🔵 🟠 🟢 🟡 🟣 ⚪ 🟤 🔴 for
+1st to 8th place), and original champion icons.
+🖐️ appears beside a featured player's name when Riot reports at least one
 pentakill in that completed match, alongside any streak or rank-change marker.
 It applies to every League queue with available results, including Mayhem and Clash.
 In Ranked Flex, four known players plus one unknown on a full team gives all five 🤡.
+In a live Ranked Flex game, one tracked player plus three or four 👤 teammates does too,
+and so do two tracked players plus three 👤 teammates.
 Ranked 5s, Clash, and ARAM Clash never show 🤡.
+On the Solo and Flex pages of a daily recap, 🟦 before a player's LP change means they gained
+LP that day and 🟥 means they lost LP. A change of 0 or unknown LP has no square.
 Known players include tracked accounts, linked teammates, and saved partymates.
-This does not save the unknown player as a partymate.
+None of these rules saves anyone as a partymate.
 Known-player markers take priority over previous-game cues. Group markers are
 inferred from known players or observed games, not confirmed Riot party rosters.
 Worlds stats show champion icons after player names,

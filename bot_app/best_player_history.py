@@ -1,17 +1,18 @@
-"""Fetch tracked League accounts' Riot history from the last 180 days."""
+"""Fetch tracked League accounts' Riot history since patch 26.1."""
 
 import logging
 import time
 from dataclasses import dataclass
 
 from .best_player import aggregate_best_players
+from .history import MATCH_LIST_START, is_from_dropped_patch
+from .lp_history import remake_lp_changes
 from .match_cache import get_match_cache
+from .match_history import HistoryStatus, history_pages
 from .riot import RiotAPIError, get_client
 from .store import load_accounts
 
 LOGGER = logging.getLogger(__name__)
-PAGE_SIZE = 100
-HISTORY_DAYS = 180
 
 
 @dataclass
@@ -26,15 +27,15 @@ class BestPlayerHistory:
     matches: int = 0
 
 
-def fetch_best_players(min_games=10, queue="All Games", *, progress=None):
-    """Stream cached and paginated Riot matches from a fixed 180-day window.
+def fetch_best_players(min_games=10, queue="All Games", *, progress=None, end_time=None):
+    """Stream cached and paginated Riot matches since ``MATCH_LIST_START``.
 
     RiotClient owns transport, rate limits, retries, and cache writes. A fixed
     end time prevents newly completed matches shifting pagination. Shared match
     IDs and duplicate account identities are processed once. Failures retain
     cached results and disclose incomplete coverage; API history is not lifetime
     history. Match start timestamps enforce the same inclusive window on both
-    cached and fetched payloads. Undated matches are excluded.
+    cached and fetched payloads. Undated matches and dropped patches are excluded.
     """
     accounts = {account.puuid: account for account in load_accounts().values()}
     result = BestPlayerHistory([], {p: a.riot_id for p, a in accounts.items()}, len(accounts))
@@ -45,13 +46,12 @@ def fetch_best_players(min_games=10, queue="All Games", *, progress=None):
     seen = set()
     unavailable = set()
     incomplete = set()
-    end_time = int(time.time())
-    start_time = end_time - HISTORY_DAYS * 86400
+    end_time = int(time.time()) if end_time is None else end_time
 
     def in_window(payload):
         info = payload.get("info", {})
         started = info.get("gameStartTimestamp") or info.get("gameCreation")
-        return isinstance(started, (int, float)) and start_time * 1000 <= started <= end_time * 1000
+        return isinstance(started, (int, float)) and MATCH_LIST_START * 1000 <= started <= end_time * 1000
 
     def report(done):
         if progress:
@@ -67,24 +67,9 @@ def fetch_best_players(min_games=10, queue="All Games", *, progress=None):
                 result.matches += 1
                 yield payload
         for done, account in enumerate(accounts.values(), start=1):
-            start = 0
-            listed = set()
             report(done - 1)
-            while True:
-                try:
-                    page = client.match_ids(account.puuid, account.server,
-                        start=start, count=PAGE_SIZE, start_time=start_time, end_time=end_time)
-                except RiotAPIError:
-                    LOGGER.warning("Bestplayer history failed for %s", account.riot_id, exc_info=True)
-                    incomplete.add(account.puuid)
-                    break
-                if not page:
-                    break
-                if not set(page) - listed:
-                    LOGGER.warning("Repeated bestplayer history page for %s", account.riot_id)
-                    incomplete.add(account.puuid)
-                    break
-                listed.update(page)
+            status = HistoryStatus()
+            for page in history_pages(client, account.puuid, account.server, status, end_time=end_time):
                 for match_id in page:
                     if match_id in unavailable:
                         incomplete.add(account.puuid)
@@ -99,19 +84,23 @@ def fetch_best_players(min_games=10, queue="All Games", *, progress=None):
                         unavailable.add(match_id)
                         incomplete.add(account.puuid)
                         continue
-                    if not in_window(payload):
+                    if not in_window(payload) or is_from_dropped_patch(payload):
                         continue
                     result.matches += 1
                     yield payload
                     if result.matches % 25 == 0:
                         report(done - 1)
                 report(done - 1)
-                start += len(page)
-                if len(page) < PAGE_SIZE:
-                    break
+            if status.incomplete:
+                LOGGER.warning("Bestplayer history incomplete for %s: %s", account.riot_id,
+                               status.error or "repeated page")
+                incomplete.add(account.puuid)
             report(done)
 
-    result.rows = aggregate_best_players(payloads(), accounts, min_games, queue)
+    result.rows = aggregate_best_players(
+        payloads(), accounts, min_games, queue,
+        {puuid: remake_lp_changes(puuid) for puuid in accounts},
+    )
     result.incomplete_accounts = len(incomplete)
     result.unavailable_matches = len(unavailable)
     return result

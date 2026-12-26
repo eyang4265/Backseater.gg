@@ -2,14 +2,14 @@
 
 import discord
 
-from .commands import CommandDirectory, setup as setup_commands
-from .rotation import RiotInfoCommands, setup as setup_riot_info
+from .rotation import RiotInfoCommands, setup as setup_rotation
+from .server_status import setup as setup_server_status
 
 
-__all__ = ["CommandDirectory", "RiotInfoCommands", "setup"]
+__all__ = ["RiotInfoCommands", "setup"]
 
 
 def setup(bot: discord.Bot) -> None:
     """Register this command module with the bot."""
-    setup_commands(bot)
-    setup_riot_info(bot)
+    setup_rotation(bot)
+    setup_server_status(bot)

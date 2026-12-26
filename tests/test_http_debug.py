@@ -5,6 +5,7 @@ import unittest
 from unittest.mock import AsyncMock, Mock, patch
 
 import aiohttp
+from yarl import URL
 
 import bot_app.http_debug as http_debug
 
@@ -22,12 +23,14 @@ class RateLimitDebugLoggingTests(unittest.IsolatedAsyncioTestCase):
         """Verify that rate limit headers get logged when a request is 429'd."""
         response = Mock(
             status=429,
+            url=URL("https://user:private-pass@example.test/webhooks/1/private-token?q=private-query"),
             headers={
                 "X-RateLimit-Limit": "5",
                 "X-RateLimit-Remaining": "0",
                 "X-RateLimit-Reset-After": "1.5",
                 "X-RateLimit-Bucket": "abc123",
                 "Retry-After": "1.5",
+                "Set-Cookie": "private-cookie",
             },
         )
         with patch.object(
@@ -36,10 +39,12 @@ class RateLimitDebugLoggingTests(unittest.IsolatedAsyncioTestCase):
             http_debug.install_rate_limit_debug_logging()
             session = aiohttp.ClientSession.__new__(aiohttp.ClientSession)
             with self.assertLogs(http_debug.LOGGER, level="DEBUG") as captured:
-                result = await aiohttp.ClientSession._request(session, "GET", "http://example.test")
+                result = await aiohttp.ClientSession._request(session, "GET", response.url)
 
         self.assertIs(result, response)
         message = captured.output[0]
+        self.assertIn("GET example.test", message)
+        self.assertNotIn("private-", message)
         for header in (
             "X-RateLimit-Limit",
             "X-RateLimit-Remaining",

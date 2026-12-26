@@ -25,13 +25,15 @@ from bot_app.render import (
 )
 from bot_app.ranks import RankSnapshot
 
+from tests.support import patch_all, patch_render
+
 
 class InventoryBootFallbackTests(unittest.TestCase):
     """ADC inventory rows recover boots omitted from final Match-V5 slots."""
 
-    @patch("bot_app.render.ddragon.item_metadata", return_value={})
-    @patch("bot_app.render.ddragon.item_name", return_value="Item")
-    @patch("bot_app.render.emoji_lookup.item_emoji", side_effect=lambda _name, item_id=None: f"<{item_id}>")
+    @patch("bot_app.render_details.ddragon.item_metadata", return_value={})
+    @patch("bot_app.render_details.ddragon.item_name", return_value="Item")
+    @patch("bot_app.render_text.emoji_lookup.item_emoji", side_effect=lambda _name, item_id=None: f"<{item_id}>")
     def test_adc_rows_have_seven_core_slots_before_the_trinket(
         self, *_mocks: object
     ) -> None:
@@ -42,9 +44,9 @@ class InventoryBootFallbackTests(unittest.TestCase):
         self.assertEqual(adc, ["<3031>", *(["⬛"] * 6), "<3340>"])
         self.assertEqual(top, ["<3031>", *(["⬛"] * 5), "<3340>"])
 
-    @patch("bot_app.render.ddragon.item_metadata", return_value={})
-    @patch("bot_app.render.ddragon.item_name", return_value="Item")
-    @patch("bot_app.render.emoji_lookup.item_emoji", side_effect=lambda _name, item_id=None: f"<{item_id}>")
+    @patch("bot_app.render_details.ddragon.item_metadata", return_value={})
+    @patch("bot_app.render_details.ddragon.item_name", return_value="Item")
+    @patch("bot_app.render_text.emoji_lookup.item_emoji", side_effect=lambda _name, item_id=None: f"<{item_id}>")
     def test_adc_uses_last_purchased_boot_when_final_slots_have_none(
         self, *_mocks: object
     ) -> None:
@@ -75,9 +77,9 @@ class InventoryBootFallbackTests(unittest.TestCase):
         self.assertNotIn("<3006>", text)
         self.assertEqual(len(text.split()), 8)
 
-    @patch("bot_app.render.ddragon.item_metadata", return_value={})
-    @patch("bot_app.render.ddragon.item_name", return_value="Item")
-    @patch("bot_app.render.emoji_lookup.item_emoji", side_effect=lambda _name, item_id=None: f"<{item_id}>")
+    @patch("bot_app.render_details.ddragon.item_metadata", return_value={})
+    @patch("bot_app.render_details.ddragon.item_name", return_value="Item")
+    @patch("bot_app.render_text.emoji_lookup.item_emoji", side_effect=lambda _name, item_id=None: f"<{item_id}>")
     def test_adc_does_not_recover_a_boot_sold_later_in_the_timeline(
         self, *_mocks: object
     ) -> None:
@@ -106,9 +108,9 @@ class InventoryBootFallbackTests(unittest.TestCase):
 
         self.assertNotIn("<3020>", text)
 
-    @patch("bot_app.render.ddragon.item_metadata", return_value={})
-    @patch("bot_app.render.ddragon.item_name", return_value="Item")
-    @patch("bot_app.render.emoji_lookup.item_emoji", side_effect=lambda _name, item_id=None: f"<{item_id}>")
+    @patch("bot_app.render_details.ddragon.item_metadata", return_value={})
+    @patch("bot_app.render_details.ddragon.item_name", return_value="Item")
+    @patch("bot_app.render_text.emoji_lookup.item_emoji", side_effect=lambda _name, item_id=None: f"<{item_id}>")
     def test_adc_keeps_a_boot_moved_to_the_role_quest_slot(
         self, *_mocks: object
     ) -> None:
@@ -137,9 +139,9 @@ class InventoryBootFallbackTests(unittest.TestCase):
 
         self.assertIn("<3020>", text)
 
-    @patch("bot_app.render.ddragon.item_metadata", return_value={})
-    @patch("bot_app.render.ddragon.item_name", return_value="Item")
-    @patch("bot_app.render.emoji_lookup.item_emoji", side_effect=lambda _name, item_id=None: f"<{item_id}>")
+    @patch("bot_app.render_details.ddragon.item_metadata", return_value={})
+    @patch("bot_app.render_details.ddragon.item_name", return_value="Item")
+    @patch("bot_app.render_text.emoji_lookup.item_emoji", side_effect=lambda _name, item_id=None: f"<{item_id}>")
     def test_adc_keeps_final_boot_instead_of_using_timeline_fallback(
         self, *_mocks: object
     ) -> None:
@@ -168,9 +170,9 @@ class InventoryBootFallbackTests(unittest.TestCase):
         self.assertIn("<3006>", text)
         self.assertNotIn("<3020>", text)
 
-    @patch("bot_app.render.ddragon.item_metadata", return_value={})
-    @patch("bot_app.render.ddragon.item_name", return_value="Item")
-    @patch("bot_app.render.emoji_lookup.item_emoji", side_effect=lambda _name, item_id=None: f"<{item_id}>")
+    @patch("bot_app.render_details.ddragon.item_metadata", return_value={})
+    @patch("bot_app.render_details.ddragon.item_name", return_value="Item")
+    @patch("bot_app.render_text.emoji_lookup.item_emoji", side_effect=lambda _name, item_id=None: f"<{item_id}>")
     def test_manamune_3004_does_not_count_as_an_adc_boot(
         self, *_mocks: object
     ) -> None:
@@ -199,9 +201,9 @@ class InventoryBootFallbackTests(unittest.TestCase):
         self.assertIn("<3004>", text)
         self.assertIn("<3020>", text)
 
-    @patch("bot_app.render.ddragon.item_metadata", return_value={})
-    @patch("bot_app.render.ddragon.item_name", return_value=None)
-    @patch("bot_app.render.emoji_lookup.item_emoji", return_value=None)
+    @patch("bot_app.render_details.ddragon.item_metadata", return_value={})
+    @patch("bot_app.render_details.ddragon.item_name", return_value=None)
+    @patch("bot_app.render_text.emoji_lookup.item_emoji", return_value=None)
     def test_boot_3008_remains_visible_without_data_dragon_or_custom_emoji(
         self, *_mocks: object
     ) -> None:
@@ -217,8 +219,8 @@ class InventoryBootFallbackTests(unittest.TestCase):
 
         self.assertIn("🥾", text)
 
-    @patch("bot_app.render.ddragon.item_metadata", return_value={})
-    @patch("bot_app.render.emoji_lookup.item_emoji", return_value=None)
+    @patch("bot_app.render_details.ddragon.item_metadata", return_value={})
+    @patch("bot_app.render_text.emoji_lookup.item_emoji", return_value=None)
     def test_stormrazor_remains_visible_without_custom_emoji(
         self, *_mocks: object
     ) -> None:
@@ -242,7 +244,7 @@ class InventoryBootFallbackTests(unittest.TestCase):
         self.assertEqual(emoji.item_emoji("Stormrazor", item_id=3097), "<stormrazer>")
         self.assertIsNone(emoji.item_emoji("Rapid Firecannon", item_id=3094))
 
-    @patch("bot_app.render.ddragon.item_metadata", return_value={})
+    @patch("bot_app.render_details.ddragon.item_metadata", return_value={})
     @patch("bot_app.emoji._emoji_index", return_value={"3097": "<:3097:123>"})
     def test_final_stormrazor_row_uses_icon_instead_of_text(self, *_mocks: object) -> None:
         """An older final slot stays one icon wide when the 3097 asset exists."""
@@ -323,11 +325,53 @@ class TeamColumnLayoutTests(unittest.TestCase):
         add_team_columns(embed, columns, include_rank_rows=False)
 
         self.assertEqual(
-            [field.name.split(" | ")[0] for field in embed.fields],
-            ["Team 1", "Team 2", "Team 3"],
+            [field.name for field in embed.fields], ["Team 1", "Team 2", "Team 3"]
         )
         self.assertIn("C", embed.fields[2].value)
         self.assertIn("D", embed.fields[2].value)
+
+    def test_live_arena_fields_open_with_the_average_rank(self) -> None:
+        """3v3 and 2v2 teams all get a rank line, so player rows line up."""
+        ranked = RankSnapshot("PLATINUM", "I", 77).value
+        for size, teams in ((3, 6), (2, 8)):
+            rows = [
+                _Row(100, "Top", f"P{index}", "", ranked if index < size else None)
+                for index in range(size * teams)
+            ]
+            embed = make_embed("Arena")
+            with patch("bot_app.render_text.emoji_lookup.rank_emoji", return_value="<:plat:1>"):
+                add_team_columns(
+                    embed,
+                    _columns_from_rows(rows, arena=True, arena_team_size=size),
+                    include_rank_rows=False,
+                )
+            with self.subTest(size=size):
+                self.assertEqual(
+                    [field.name for field in embed.fields],
+                    [f"Team {number}" for number in range(1, teams + 1)],
+                )
+                self.assertTrue(all(field.inline for field in embed.fields))
+                values = [field.value.splitlines() for field in embed.fields]
+                self.assertEqual({len(lines) for lines in values}, {size + 1})
+                self.assertEqual(values[0][:2], ["<:plat:1> Plat I · 77 LP", "P0"])
+                self.assertEqual({lines[0] for lines in values[1:]}, {"Unranked"})
+
+    def test_completed_arena_fields_open_with_the_average_rank(self) -> None:
+        """Finished matches use the live rank line under a placement-only heading."""
+        embed = make_embed("Arena")
+        with patch("bot_app.render_text.emoji_lookup.rank_emoji", return_value=None):
+            columns = _columns_from_rows(
+                [
+                    _Row(10, "Top", "A", "", None, placement=1),
+                    _Row(20, "Top", "B", "", RankSnapshot("SILVER", "I", 30).value, placement=2),
+                ],
+                arena=True, colored_arena_headings=True,
+            )
+        add_team_columns(embed, columns, include_rank_rows=False)
+        self.assertEqual(
+            [(field.name, field.value) for field in embed.fields],
+            [("🔵 1st", "Unranked\nA"), ("🟠 2nd", "Silver I · 30 LP\nB")],
+        )
 
     def test_completed_arena_headings_show_final_placements(self) -> None:
         """Completed Arena teams expose Riot's placement in each heading."""
@@ -344,7 +388,7 @@ class TeamColumnLayoutTests(unittest.TestCase):
 
         self.assertEqual(
             [team[0] for team in columns.arena_teams],
-            ["🔵 1st", "🔴 2nd"],
+            ["🔵 1st", "🟠 2nd"],
         )
         self.assertEqual([team[1] for team in columns.arena_teams], [["C", "D"], ["A", "B"]])
 
@@ -357,11 +401,11 @@ class TeamColumnLayoutTests(unittest.TestCase):
         self.assertEqual([len(team[1]) for team in columns.arena_teams], [3] * 6)
 
     @patch("bot_app.render.tracked_puuids", return_value=())
-    @patch("bot_app.render.ddragon.champion_tags_by_internal_id", return_value={})
-    @patch("bot_app.render._positions_by_index")
-    @patch("bot_app.render.ddragon.catalog", return_value=None)
+    @patch("bot_app.render_details.ddragon.champion_tags_by_internal_id", return_value={})
+    @patch_all("_positions_by_index", ("render_lookups", "render"))
+    @patch("bot_app.render_details.ddragon.catalog", return_value=None)
     @patch("bot_app.render._resolve_concurrently")
-    @patch("bot_app.render.emoji_lookup.champion_emoji", return_value=None)
+    @patch("bot_app.render_text.emoji_lookup.champion_emoji", return_value=None)
     def test_bravery_arena_match_and_livegame_use_three_player_subteams(
         self,
         _emoji: object,
@@ -413,7 +457,7 @@ class TeamColumnLayoutTests(unittest.TestCase):
             [team[0] for team in match_columns.arena_teams],
             [
                 "🔵 1st",
-                "🔴 2nd",
+                "🟠 2nd",
                 "🟢 3rd",
                 "🟡 4th",
                 "🟣 5th",
@@ -426,13 +470,13 @@ class TeamColumnLayoutTests(unittest.TestCase):
         )
 
     @patch("bot_app.render.tracked_puuids", return_value=())
-    @patch("bot_app.render._positions_by_index", return_value=["Top"])
-    @patch("bot_app.render.ddragon.catalog", return_value=None)
+    @patch_all("_positions_by_index", ("render_lookups", "render"), return_value=["Top"])
+    @patch("bot_app.render_details.ddragon.catalog", return_value=None)
     @patch(
         "bot_app.render._resolve_concurrently",
-        return_value=[_PlayerLookup("victorwembanyama#NA1", None, False)],
+        return_value=[_PlayerLookup("victorwemby#NA1", None, False)],
     )
-    @patch("bot_app.render.emoji_lookup.champion_emoji", return_value="<:champ:1>")
+    @patch("bot_app.render_text.emoji_lookup.champion_emoji", return_value="<:champ:1>")
     def test_match_rows_keep_full_name_and_compact_kda(
         self, *_mocks: object
     ) -> None:
@@ -443,13 +487,13 @@ class TeamColumnLayoutTests(unittest.TestCase):
             server="na1",
         )
 
-        self.assertEqual(columns.blue_names, ["<:champ:1> victorwembanyama (2/1/3)"])
+        self.assertEqual(columns.blue_names, ["<:champ:1> victorwemby (2/1/3)"])
 
     @patch("bot_app.render.tracked_puuids", return_value=())
-    @patch("bot_app.render._positions_by_index", return_value=["Top"])
-    @patch("bot_app.render.ddragon.catalog", return_value=None)
+    @patch_all("_positions_by_index", ("render_lookups", "render"), return_value=["Top"])
+    @patch("bot_app.render_details.ddragon.catalog", return_value=None)
     @patch("bot_app.render._resolve_concurrently", return_value=[_PlayerLookup("فاكهة#NA1", None, False)])
-    @patch("bot_app.render.emoji_lookup.champion_emoji", return_value="<:champ:1>")
+    @patch("bot_app.render_text.emoji_lookup.champion_emoji", return_value="<:champ:1>")
     def test_match_rows_anchor_rtl_names_with_ltr_stats(self, *_mocks: object) -> None:
         """Arabic names do not push the champion icon to the row's right edge."""
         columns = build_match_columns(
@@ -464,13 +508,13 @@ class TeamColumnLayoutTests(unittest.TestCase):
         )
 
     @patch("bot_app.render.tracked_puuids", return_value=())
-    @patch("bot_app.render._positions_by_index", return_value=["Top"])
-    @patch("bot_app.render.ddragon.catalog", return_value=None)
+    @patch_all("_positions_by_index", ("render_lookups", "render"), return_value=["Top"])
+    @patch("bot_app.render_details.ddragon.catalog", return_value=None)
     @patch(
         "bot_app.render._resolve_concurrently",
         return_value=[_PlayerLookup("فاكهة#NA1", None, False)],
     )
-    @patch("bot_app.render.emoji_lookup.champion_emoji", return_value="<:champ:1>")
+    @patch("bot_app.render_text.emoji_lookup.champion_emoji", return_value="<:champ:1>")
     @patch("bot_app.render.teammate_puuids", return_value=("player",))
     def test_mayhem_live_rows_highlight_linked_teammates(
         self, *_mocks: object
@@ -492,13 +536,13 @@ class TeamColumnLayoutTests(unittest.TestCase):
         )
 
     @patch("bot_app.render.tracked_puuids", return_value=())
-    @patch("bot_app.render._positions_by_index", return_value=["Top"])
-    @patch("bot_app.render.ddragon.catalog", return_value=None)
+    @patch_all("_positions_by_index", ("render_lookups", "render"), return_value=["Top"])
+    @patch("bot_app.render_details.ddragon.catalog", return_value=None)
     @patch(
         "bot_app.render._resolve_concurrently",
         return_value=[_PlayerLookup("فاكهة#NA1", None, False)],
     )
-    @patch("bot_app.render.emoji_lookup.champion_emoji", return_value="<:champ:1>")
+    @patch("bot_app.render_text.emoji_lookup.champion_emoji", return_value="<:champ:1>")
     def test_live_rows_anchor_rtl_names_after_the_champion_icon(
         self, *_mocks: object
     ) -> None:
@@ -519,13 +563,13 @@ class TeamColumnLayoutTests(unittest.TestCase):
         )
 
     @patch("bot_app.render.tracked_puuids", return_value=())
-    @patch("bot_app.render._positions_by_index", return_value=["Top"])
-    @patch("bot_app.render.ddragon.catalog", return_value=None)
+    @patch_all("_positions_by_index", ("render_lookups", "render"), return_value=["Top"])
+    @patch("bot_app.render_details.ddragon.catalog", return_value=None)
     @patch(
         "bot_app.render._resolve_concurrently",
         return_value=[_PlayerLookup("Player#NA1", None, False)],
     )
-    @patch("bot_app.render.emoji_lookup.champion_emoji", return_value="<:champ:1>")
+    @patch("bot_app.render_text.emoji_lookup.champion_emoji", return_value="<:champ:1>")
     def test_match_rows_omit_kda_when_showing_rank_names(self, *_mocks: object) -> None:
         """The rank-name column shows just the rank, with no per-player KDA."""
         columns = build_match_columns(
@@ -555,8 +599,8 @@ def _rating(score: float, grade: str, label: str | None = None) -> PlayerRating:
 
 
 class RatingColumnLayoutTests(unittest.TestCase):
-    @patch("bot_app.render.ddragon.catalog", return_value=None)
-    @patch("bot_app.render.emoji_lookup.champion_emoji", return_value=None)
+    @patch("bot_app.render_details.ddragon.catalog", return_value=None)
+    @patch("bot_app.render_text.emoji_lookup.champion_emoji", return_value=None)
     def test_arena_rating_and_item_headings_show_placements(
         self, *_mocks: object
     ) -> None:
@@ -578,8 +622,8 @@ class RatingColumnLayoutTests(unittest.TestCase):
         self.assertEqual(build_rating_columns(match, {}).arena_teams[0][0], "🔵 2nd")
         self.assertEqual(build_inventory_columns(match).arena_teams[0][0], "🔵 2nd")
 
-    @patch("bot_app.render.ddragon.catalog", return_value=None)
-    @patch("bot_app.render.emoji_lookup.champion_emoji", return_value=None)
+    @patch("bot_app.render_details.ddragon.catalog", return_value=None)
+    @patch("bot_app.render_text.emoji_lookup.champion_emoji", return_value=None)
     def test_arena_rating_and_item_teams_are_sorted_by_placement(
         self, *_mocks: object
     ) -> None:
@@ -596,15 +640,15 @@ class RatingColumnLayoutTests(unittest.TestCase):
 
         self.assertEqual(
             [team[0] for team in build_rating_columns(match, {}).arena_teams],
-            ["🔵 1st", "🔴 2nd"],
+            ["🔵 1st", "🟠 2nd"],
         )
         self.assertEqual(
             [team[0] for team in build_inventory_columns(match).arena_teams],
-            ["🔵 1st", "🔴 2nd"],
+            ["🔵 1st", "🟠 2nd"],
         )
 
-    @patch("bot_app.render.ddragon.catalog", return_value=None)
-    @patch("bot_app.render.emoji_lookup.champion_emoji", return_value="<:champ:1>")
+    @patch("bot_app.render_details.ddragon.catalog", return_value=None)
+    @patch("bot_app.render_text.emoji_lookup.champion_emoji", return_value="<:champ:1>")
     def test_score_and_kda_columns_line_up_with_the_name_column(
         self, *_mocks: object
     ) -> None:
@@ -662,7 +706,7 @@ class RatingColumnLayoutTests(unittest.TestCase):
                 ],
             }
         }
-        with patch("bot_app.render.ddragon.catalog", return_value=None):
+        with patch("bot_app.render_details.ddragon.catalog", return_value=None):
             columns = build_rating_columns(match, {})
         self.assertEqual(columns.blue_scores, ["—"])
 
@@ -678,12 +722,12 @@ class PartymateRowTests(unittest.TestCase):
     def test_lonely_marker_replaces_star_on_both_surfaces_and_all_modes(self):
         participants = [{"puuid": puuid, "teamId": team, "championId": 1}
                         for puuid, team in (("tracked", 100), ("other", 100), ("mate", 200))]
-        with patch("bot_app.render.load_partymates", return_value={}), \
+        with patch("bot_app.render_lookups.load_partymates", return_value={}), \
              patch("bot_app.render.tracked_puuids", return_value=("tracked",)), \
              patch("bot_app.render.teammate_puuids", return_value=("mate",)), \
-             patch("bot_app.render.ddragon.catalog", return_value=None), \
-             patch("bot_app.render.ddragon.champion_tags_by_internal_id", return_value={}), \
-             patch("bot_app.render._positions_by_index", return_value=["Top", "Mid", "Top"]), \
+             patch("bot_app.render_details.ddragon.catalog", return_value=None), \
+             patch("bot_app.render_details.ddragon.champion_tags_by_internal_id", return_value={}), \
+             patch_all("_positions_by_index", ("render_lookups", "render"), return_value=["Top", "Mid", "Top"]), \
              patch("bot_app.render._lookup_mastery", return_value=123), \
              patch("bot_app.render._lookup_player", return_value=_PlayerLookup("Alice#NA1", None, False)):
             for mode in ({}, {"show_rank_names": True}, {"show_mastery": True}):
@@ -720,7 +764,7 @@ class PartymateRowTests(unittest.TestCase):
                     ("_lookup_mastery", 123),
                     ("_lookup_player", _PlayerLookup("Alice#NA1", None, False)),
                 ):
-                    stack.enter_context(patch("bot_app.render." + target, return_value=value))
+                    stack.enter_context(patch_render(target, return_value=value))
                 for mode in ({}, {"show_rank_names": True}, {"show_mastery": True}):
                     for columns in (
                         build_match_columns(participants, server="NA1", queue_id=420, **mode),
@@ -735,16 +779,16 @@ class PartymateRowTests(unittest.TestCase):
 
     def test_saved_partymate_rows_are_bold_with_marker_in_every_label_mode(self):
         for riot_id in ("Alice#NA1", "שלום#NA1"):
-            with patch("bot_app.render.load_partymates", return_value={"party": object(), "tracked": object()}), \
+            with patch("bot_app.render_lookups.load_partymates", return_value={"party": object(), "tracked": object()}), \
                  patch("bot_app.render.tracked_puuids", return_value=("tracked",)), \
                  patch("bot_app.render.teammate_puuids", return_value=("mate", "tracked")), \
-                 patch("bot_app.render.ddragon.catalog", return_value=None), \
-                 patch("bot_app.render.ddragon.champion_tags_by_internal_id", return_value={}), \
-                 patch("bot_app.render._positions_by_index", return_value=["Top", "Jungle", "Mid", "Bottom"]), \
+                 patch("bot_app.render_details.ddragon.catalog", return_value=None), \
+                 patch("bot_app.render_details.ddragon.champion_tags_by_internal_id", return_value={}), \
+                 patch_all("_positions_by_index", ("render_lookups", "render"), return_value=["Top", "Jungle", "Mid", "Bottom"]), \
                  patch("bot_app.render._lookup_mastery", return_value=123), \
                  patch("bot_app.render._lookup_player", side_effect=lambda puuid, *_args:
                        _PlayerLookup(riot_id if puuid == "party" else puuid.title() + "#NA1", None, False)), \
-                 patch("bot_app.render.emoji_lookup.champion_emoji", return_value="<:champ:1>"):
+                 patch("bot_app.render_text.emoji_lookup.champion_emoji", return_value="<:champ:1>"):
                 participants = [{"puuid": puuid, "teamId": 100, "championId": 1,
                                  "championName": "Ahri", "kills": 2, "deaths": 1,
                                  "assists": 3} for puuid in ("party", "solo", "tracked", "mate")]
@@ -768,6 +812,94 @@ class PartymateRowTests(unittest.TestCase):
                             add_team_columns(embed, columns)
                             self.assertIn(party, embed.fields[0].value)
                             self.assertTrue(all(len(field.value) <= 1024 for field in embed.fields))
+
+
+class LongNameTests(unittest.TestCase):
+    """Completed-match rows shorten a name only when the row would wrap."""
+
+    def _row(self, name, kda, *, stack=True, bold=True, queue_id=440, others=(), **mode):
+        participants = [
+            {"puuid": f"p{index}", "teamId": 100, "championName": "Ahri", "championId": 103,
+             "playerSubteamId": 1, **dict(zip(("kills", "deaths", "assists"), kda))}
+            for index in range(1 + len(others))
+        ]
+        names = dict(zip(("p0", "p1"), (name, *others)))
+        lookup = lambda puuid, *_: _PlayerLookup(names[puuid], None, False)
+        with patch("bot_app.render_details.ddragon.catalog", return_value=None), \
+                patch("bot_app.render_details.ddragon.champion_tags_by_internal_id", return_value={}), \
+                patch("bot_app.render_text.emoji_lookup.champion_emoji", return_value="<:c:1>"), \
+                patch("bot_app.render.tracked_puuids", return_value=("p0",) if bold else ()), \
+                patch("bot_app.render.teammate_puuids", return_value=()), \
+                patch("bot_app.render._partymate_puuids", return_value=set()), \
+                patch("bot_app.render._lonely_puuids", return_value=set()), \
+                patch("bot_app.render._five_stack_puuids", return_value={"p0"} if stack else set()), \
+                patch("bot_app.render._lookup_mastery", return_value=1234567), \
+                patch("bot_app.render._lookup_player", side_effect=lookup):
+            columns = build_match_columns(participants, server="NA1", queue_id=queue_id, **mode)
+        return (columns.arena_teams[0][1] if columns.arena_teams else columns.blue_names)[0]
+
+    def test_long_bold_names_are_cut_before_the_marker_and_kda(self):
+        for name, kda, expected in (
+            ("PollosHermanos28#NA1", (8, 5, 4), "PollosHer… 🤡 (8/5/4)"),
+            ("SeaSaltCaramel#NA1", (6, 4, 6), "SeaSaltCa… 🤡 (6/4/6)"),
+            ("PollosHermanos28#NA1", (12, 10, 15), "PollosH… 🤡 (12/10/15)"),
+            ("Seven Letter Name#NA1", (8, 5, 40), "Seven Le… 🤡 (8/5/40)"),
+            ("Seven Letter Name#NA1", (12, 20, 15), "Seven… 🤡 (12/20/15)"),
+            ("jisiyi2005#NA1", (7, 1, 6), "jisiyi2005 🤡 (7/1/6)"),
+            ("electriql#emsee", (5, 2, 6), "electriql 🤡 (5/2/6)"),
+            ("kiwizzz#green", (1, 9, 10), "kiwizzz 🤡 (1/9/10)"),
+        ):
+            with self.subTest(name=name, kda=kda):
+                self.assertEqual(self._row(name, kda), f"**<:c:1> {expected}**")
+
+    def test_wide_characters_use_their_own_width(self):
+        plain = {"stack": False, "bold": False}
+        self.assertEqual(self._row("北區粉嶺米津玄師#TW2", (8, 4, 8), **plain), "<:c:1> 北區粉嶺米津玄師 (8/4/8)")
+        self.assertEqual(self._row("北區粉嶺米津玄師#TW2", (8, 14, 8), **plain), "<:c:1> 北區粉嶺米津… (8/14/8)")
+
+    def test_combining_characters_stay_with_their_letter(self):
+        name = "e\u0301" * 16
+        self.assertEqual(self._row(f"{name}#NA1", (8, 5, 4)), "**<:c:1> " + "e\u0301" * 9 + "… 🤡 (8/5/4)**")
+
+    def test_duplicate_names_keep_their_tag(self):
+        row = self._row("PollosHermanos28#LONG1", (8, 5, 4), others=("PollosHermanos28#NA1",))
+        self.assertEqual(row, "**<:c:1> Poll…#LONG1 🤡 (8/5/4)**")
+        row = self._row("PollosHermanos28#LONG1", (12, 10, 15), others=("PollosHermanos28#NA1",))
+        self.assertEqual(row, "**<:c:1> Poll…#LONG1 🤡 (12/10/15)**")
+
+    def test_right_to_left_names_stay_isolated_after_shortening(self):
+        row = self._row("\u0641" * 16 + "#NA1", (8, 5, 4))
+        self.assertEqual(row, "**\u2066<:c:1> \u2067" + "\u0641" * 9 + "…\u2069 🤡 (8/5/4)\u2069**")
+
+    def test_rank_mastery_and_arena_rows_are_not_shortened(self):
+        self.assertEqual(self._row("Name#NA1", (8, 5, 4), show_rank_names=True), "**<:c:1> Unranked 🤡**")
+        self.assertEqual(self._row("Name#NA1", (18, 15, 14), show_mastery=True), "**<:c:1> 1,234,567 pts 🤡 (18/15/14)**")
+        self.assertIn("PollosHermanos28**", self._row("PollosHermanos28#NA1", (8, 5, 4), queue_id=1750))
+
+    def test_arena_rows_always_take_two_lines(self):
+        """Name, then K/D/A and markers, whatever the name length or bolding."""
+        for name in ("Al#NA1", "PollosHermanos28#NA1"):
+            short = name.split("#")[0]
+            with self.subTest(name=name):
+                self.assertEqual(
+                    self._row(name, (8, 5, 4), queue_id=1750), f"**<:c:1> {short}**\n**8/5/4 🤡**"
+                )
+                self.assertEqual(
+                    self._row(name, (8, 5, 4), queue_id=1700, stack=False, bold=False),
+                    f"<:c:1> {short}\n8/5/4",
+                )
+        self.assertEqual(
+            self._row("\u0641\u0641#NA1", (8, 5, 4), queue_id=1750),
+            "**\u2066<:c:1> \u2067\u0641\u0641\u2069\u2069**\n**8/5/4 🤡**",
+        )
+        self.assertEqual(
+            self._row("Name#NA1", (8, 5, 4), queue_id=1750, show_mastery=True),
+            "**<:c:1> 1,234,567 pts**\n**8/5/4 🤡**",
+        )
+        self.assertEqual(
+            self._row("Name#NA1", (8, 5, 4), queue_id=1750, show_rank_names=True),
+            "**<:c:1> Unranked 🤡**",
+        )
 
 
 if __name__ == "__main__":
@@ -797,7 +929,7 @@ class RepeatEncounterRowTests(unittest.TestCase):
                 ('_positions_by_index', ['Top', 'Jungle', 'Top', 'Mid', 'Mid']),
                 ('_lookup_mastery', 123),
             ):
-                stack.enter_context(patch('bot_app.render.' + name, return_value=value))
+                stack.enter_context(patch_render(name, return_value=value))
             stack.enter_context(patch('bot_app.render._lookup_player',
                                       side_effect=lambda puuid, *_args: _PlayerLookup(puuid, None, False)))
             for mode in ({}, {'show_rank_names': True}, {'show_mastery': True}):
@@ -828,9 +960,9 @@ class RepeatEncounterRowTests(unittest.TestCase):
         participants = [{'puuid': p, 'teamId': t, 'championId': 1}
                         for p, t in (('you', 100), ('ally', 100), ('enemy', 200))]
         with ExitStack() as stack:
-            cache = stack.enter_context(patch('bot_app.render.get_match_cache')).return_value
+            cache = stack.enter_context(patch('bot_app.render_lookups.get_match_cache')).return_value
             cache.prior_encounters.return_value = {'ally': {True, False}, 'enemy': {True, False}}
-            parties = stack.enter_context(patch('bot_app.render.load_partymates', return_value={}))
+            parties = stack.enter_context(patch('bot_app.render_lookups.load_partymates', return_value={}))
             tracked = stack.enter_context(patch('bot_app.render.tracked_puuids', return_value=('you',)))
             mates = stack.enter_context(patch('bot_app.render.teammate_puuids', return_value=()))
             for name, value in (
@@ -838,7 +970,7 @@ class RepeatEncounterRowTests(unittest.TestCase):
                 ('_positions_by_index', ['Top', 'Mid', 'Top']), ('_lookup_mastery', 123),
                 ('_lookup_player', _PlayerLookup('Name#NA1', None, False)),
             ):
-                stack.enter_context(patch('bot_app.render.' + name, return_value=value))
+                stack.enter_context(patch_render(name, return_value=value))
             for registry in ('tracked', 'teammate', 'partymate'):
                 tracked.return_value = ('you', 'ally', 'enemy') if registry == 'tracked' else ('you',)
                 mates.return_value = ('ally', 'enemy') if registry == 'teammate' else ()
@@ -863,7 +995,7 @@ class RepeatEncounterRowTests(unittest.TestCase):
         from bot_app.render import _repeat_encounter_markers
         participants = [{'puuid': p, 'teamId': t} for p, t in
                         (('you', 100), ('ex_ally', 200), ('ex_enemy', 100), ('both', 100), ('new', 200))]
-        with patch('bot_app.render.get_match_cache') as get_cache:
+        with patch('bot_app.render_lookups.get_match_cache') as get_cache:
             get_cache.return_value.prior_encounters.return_value = {
                 'ex_ally': {True}, 'ex_enemy': {False}, 'both': {True, False},
             }
@@ -902,7 +1034,7 @@ class FiveStackRowTests(unittest.TestCase):
                 ('_positions_by_index', ['Top', 'Jungle', 'Mid', 'Bottom', 'Support']),
                 ('_lookup_mastery', 123),
             ):
-                stack.enter_context(patch('bot_app.render.' + name, return_value=value))
+                stack.enter_context(patch_render(name, return_value=value))
             stack.enter_context(patch('bot_app.render._lookup_player',
                                       side_effect=lambda puuid, *_: _PlayerLookup(puuid, None, False)))
             for mode in ({}, {'show_rank_names': True}, {'show_mastery': True}):
@@ -921,7 +1053,7 @@ class FiveStackRowTests(unittest.TestCase):
 
     def test_incomplete_rosters_pairs_and_insufficient_history_do_not_qualify(self):
         from bot_app.render import _five_stack_puuids
-        with patch('bot_app.render.get_match_cache', return_value=self.cache):
+        with patch('bot_app.render_lookups.get_match_cache', return_value=self.cache):
             self.seed('NA1_1')
             self.assertFalse(_five_stack_puuids(self.roster, 420, self.start))
             self.seed('NA1_2', roster=[dict(p, teamId=200 if p['puuid'] == 'e' else 100)
@@ -943,7 +1075,7 @@ class FiveStackRowTests(unittest.TestCase):
     def test_mayhem_requires_three_observations_and_rendering_adds_none(self):
         from bot_app.render import _five_stack_puuids
         roster = {p['puuid']: p for p in self.roster}
-        with patch('bot_app.render.get_match_cache', return_value=self.cache):
+        with patch('bot_app.render_lookups.get_match_cache', return_value=self.cache):
             for index in range(2):
                 self.cache.remember_live_team_games(f'NA1_{index}', 2400,
                                                     self.start - (2-index)*1000000, roster)
@@ -965,7 +1097,7 @@ class FiveStackRowTests(unittest.TestCase):
                 ('_positions_by_index', ['Top', 'Jungle', 'Mid', 'Bottom', 'Support']),
                 ('_lookup_mastery', 123),
             ):
-                stack.enter_context(patch('bot_app.render.' + name, return_value=value))
+                stack.enter_context(patch_render(name, return_value=value))
             stack.enter_context(patch('bot_app.render._lookup_player',
                                       side_effect=lambda puuid, *_: _PlayerLookup(puuid, None, False)))
             for mode in ({}, {'show_rank_names': True}, {'show_mastery': True}):
@@ -987,7 +1119,7 @@ class FiveStackRowTests(unittest.TestCase):
     def test_ranked_5s_and_clash_never_get_clown_markers(self):
         """Known and inferred rosters cannot enable clowns in these queues."""
         from bot_app.render import _five_stack_puuids
-        with patch('bot_app.render.get_match_cache') as cache:
+        with patch('bot_app.render_lookups.get_match_cache') as cache:
             for queue in (700, 710, 720):
                 for known in (set(), set('abcd'), set('abcde')):
                     with self.subTest(queue=queue, known=known):
@@ -1007,7 +1139,7 @@ class FiveStackRowTests(unittest.TestCase):
                 ('_positions_by_index', ['Top', 'Jungle', 'Mid', 'Bottom', 'Support']),
                 ('_lookup_mastery', 123),
             ):
-                stack.enter_context(patch('bot_app.render.' + name, return_value=value))
+                stack.enter_context(patch_render(name, return_value=value))
             stack.enter_context(patch('bot_app.render._lookup_player',
                                       side_effect=lambda puuid, *_: _PlayerLookup(puuid, None, False)))
             for mode in ({}, {'show_rank_names': True}, {'show_mastery': True}):
@@ -1028,3 +1160,126 @@ class FiveStackRowTests(unittest.TestCase):
                 [dict(p, bot=p['puuid'] == 'e') for p in self.roster], 440, None, set('abcd')))
             split = [dict(p, teamId=200 if p['puuid'] == 'd' else 100) for p in self.roster]
             self.assertFalse(_five_stack_puuids(split, 440, None, set('abcd')))
+
+    def test_live_flex_one_tracked_with_three_or_four_prior_allies_is_a_stack(self):
+        """One tracked player plus three or four 👤 teammates clowns that team only."""
+        from contextlib import ExitStack
+        enemies = [dict(p, puuid=f"x{p['puuid']}", teamId=200) for p in self.roster]
+        both = self.roster + enemies
+        for allies, queue, expected in (
+            ("bcde", 440, 5), ("bcd", 440, 5), ("bc", 440, 0),
+            ("bcde", 420, 0), ("bcde", 400, 0), ("bcde", 710, 0), ("bcde", 700, 0),
+        ):
+            cache = type(self.cache)(":memory:")
+            self.addCleanup(cache.close)
+            # The enemy team also returns together, but holds no tracked player.
+            prior = [dict(p, teamId=100) for p in self.roster if p["puuid"] in "a" + allies]
+            cache.put("NA1_1", "NA1", {"info": {
+                "queueId": 440, "gameStartTimestamp": self.start - 1600000,
+                "gameEndTimestamp": self.start - 1000000, "gameDuration": 600,
+                "participants": prior + enemies,
+            }})
+            with ExitStack() as stack:
+                for name, value in (
+                    ("get_match_cache", cache), ("tracked_puuids", ("a",)),
+                    ("teammate_puuids", ()), ("load_partymates", {}),
+                    ("ddragon.catalog", None), ("ddragon.champion_tags_by_internal_id", {}),
+                    ("_positions_by_index", ["Top", "Jungle", "Mid", "Bottom", "Support"] * 2),
+                    ("_lookup_mastery", 123),
+                ):
+                    stack.enter_context(patch_render(name, return_value=value))
+                stack.enter_context(patch("bot_app.render._lookup_player",
+                                          side_effect=lambda puuid, *_: _PlayerLookup(puuid, None, False)))
+                for mode in ({}, {"show_rank_names": True}, {"show_mastery": True}):
+                    with self.subTest(allies=allies, queue=queue, mode=mode):
+                        columns = build_lobby_columns(
+                            {"participants": both, "gameQueueConfigId": queue,
+                             "gameStartTime": self.start}, "NA1", **mode)
+                        rows = columns.blue_names
+                        self.assertEqual(sum("🤡" in row for row in rows), expected)
+                        self.assertEqual(sum("👤" in row for row in rows), 0 if expected else len(allies))
+                        self.assertEqual(sum("😢" in row for row in rows), 0 if expected else 1)
+                        self.assertFalse(any("🤡" in row for row in columns.red_names))
+                        self.assertEqual(sum("😈" in row for row in columns.red_names), 5)
+
+    def test_live_flex_two_tracked_with_three_prior_allies_is_a_stack(self):
+        """Two tracked players plus three 👤 from either one's previous game clown that team only."""
+        from contextlib import ExitStack
+        enemies = [dict(p, puuid=f"x{p['puuid']}", teamId=200) for p in self.roster]
+        both = self.roster + enemies
+        splits = (("cde", ""), ("", "cde"), ("cd", "e"), ("c", "de"), ("cd", "de"), ("cde", "cde"))
+        cases = [(first, second, 440, 5) for first, second in splits]
+        cases += [("cd", "", 440, 0), ("c", "d", 440, 0), ("cd", "cd", 440, 0)]
+        cases += [("cd", "e", queue, 0) for queue in (420, 400, 710, 700, 720)]
+        for first, second, queue, expected in cases:
+            cache = type(self.cache)(":memory:")
+            self.addCleanup(cache.close)
+            # Each tracked player's previous game was a different one. The enemy team
+            # was together in both, but only one was Flex and it holds no tracked player.
+            for match_id, players, prior_queue in (
+                ("NA1_1", "a" + first, 440), ("NA1_2", "b" + second, 400),
+            ):
+                cache.put(match_id, "NA1", {"info": {
+                    "queueId": prior_queue, "gameStartTimestamp": self.start - 1600000,
+                    "gameEndTimestamp": self.start - 1000000, "gameDuration": 600,
+                    "participants": [p for p in self.roster if p["puuid"] in players] + enemies,
+                }})
+            with ExitStack() as stack:
+                for name, value in (
+                    ("get_match_cache", cache), ("tracked_puuids", ("a", "b")),
+                    ("teammate_puuids", ()), ("load_partymates", {}),
+                    ("ddragon.catalog", None), ("ddragon.champion_tags_by_internal_id", {}),
+                    ("_positions_by_index", ["Top", "Jungle", "Mid", "Bottom", "Support"] * 2),
+                    ("_lookup_mastery", 123),
+                ):
+                    stack.enter_context(patch_render(name, return_value=value))
+                stack.enter_context(patch("bot_app.render._lookup_player",
+                                          side_effect=lambda puuid, *_: _PlayerLookup(puuid, None, False)))
+                for mode in ({}, {"show_rank_names": True}, {"show_mastery": True}):
+                    with self.subTest(first=first, second=second, queue=queue, mode=mode):
+                        columns = build_lobby_columns(
+                            {"participants": both, "gameQueueConfigId": queue,
+                             "gameStartTime": self.start}, "NA1", **mode)
+                        rows = columns.blue_names
+                        self.assertEqual(sum("🤡" in row for row in rows), expected)
+                        self.assertEqual(sum("👤" in row for row in rows),
+                                         0 if expected else len(set(first + second)))
+                        self.assertEqual(sum("🫂" in row for row in rows), 0 if expected else 2)
+                        self.assertFalse(any("🤡" in row for row in columns.red_names))
+                        self.assertEqual(sum("😈" in row for row in columns.red_names), 5)
+                        # Finished games never use this guess.
+                        finished = build_match_columns(both, server="NA1", queue_id=queue,
+                                                       game_start_ms=self.start, **mode)
+                        self.assertFalse(any("🤡" in row for row in finished.blue_names))
+
+    def test_live_flex_two_tracked_players_count_only_on_the_same_team(self):
+        """A tracked opponent's previous allies are not evidence for this team."""
+        from bot_app.render import _five_stack_puuids
+        enemies = [dict(p, puuid=f"x{p['puuid']}", teamId=200) for p in self.roster]
+        self.seed("NA1_1", queue=440, roster=self.roster[:3])
+        # The tracked opponent last played with the two missing teammates.
+        self.seed("NA1_2", queue=440, roster=self.roster[3:] + [dict(enemies[0], teamId=100)])
+        with patch("bot_app.render_lookups.get_match_cache", return_value=self.cache):
+            tracked = {"a", "xa"}
+            self.assertFalse(_five_stack_puuids(self.roster + enemies, 440, self.start, tracked, tracked))
+
+    def test_live_flex_prior_allies_extend_only_one_or_two_tracked_players(self):
+        """Count unregistered prior allies of one or two tracked players on a full team."""
+        from bot_app.render import _five_stack_puuids
+        self.seed("NA1_1", queue=440)
+        with patch("bot_app.render_lookups.get_match_cache", return_value=self.cache):
+            def stack(known, tracked, roster=self.roster, start=self.start):
+                return _five_stack_puuids(roster, 440, start, set(known), set(tracked))
+            self.assertEqual(stack("a", "a"), set("abcde"))
+            self.assertEqual(stack("ab", "a"), set("abcde"))  # Fifth is 👥 or a linked teammate.
+            self.assertFalse(stack("abc", "a"))
+            self.assertEqual(stack("ab", "ab"), set("abcde"))
+            self.assertFalse(stack("abc", "ab"))  # Third teammate is 👥 or linked, not 👤.
+            self.assertFalse(stack("abc", "abc"))
+            self.assertFalse(stack("a", ""))
+            self.assertFalse(stack("a", "a", start=None))
+            self.assertFalse(stack("a", "a", roster=self.roster[:4]))
+            self.assertFalse(stack("a", "a", roster=[dict(p, bot=p["puuid"] == "e") for p in self.roster]))
+            # An older shared game stops counting once the tracked player has a newer one.
+            self.seed("NA1_2", queue=440, roster=self.roster[:1], end=self.start - 500000)
+            self.assertFalse(stack("a", "a"))

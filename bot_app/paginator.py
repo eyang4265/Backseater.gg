@@ -8,10 +8,12 @@ from typing import Any
 
 import discord
 
+from .post_records import PostView
+
 LOGGER = logging.getLogger(__name__)
 
 
-class Paginator(discord.ui.View):
+class Paginator(PostView):
     def __init__(
         self,
         items: Sequence[Any],
@@ -32,6 +34,22 @@ class Paginator(discord.ui.View):
         self.message: Any | None = None
         self._sync_buttons()
 
+    def _use_fixed_ids(self, prefix: str, *, row: int | None = None) -> None:
+        """Rebuild the page buttons as ``<prefix>:first`` and so on, at the end of the view.
+
+        Pycord only restores buttons after a restart if they have a fixed ID.
+        """
+        for action in ("first", "previous", "next", "last"):
+            original = getattr(self, f"{action}_button")
+            button = discord.ui.Button(
+                label=original.label, style=original.style, row=row,
+                custom_id=f"{prefix}:{action}",
+            )
+            button.callback = original.callback
+            self.remove_item(original)
+            self.add_item(button)
+            setattr(self, f"{action}_button", button)
+
     def _sync_buttons(self) -> None:
         """Handle buttons."""
         at_start = self.page == 0
@@ -48,14 +66,11 @@ class Paginator(discord.ui.View):
             self.items[start : start + self.page_size], self.page, self.max_page + 1
         )
 
-    async def interaction_check(self, interaction: discord.Interaction) -> bool:
-        """Allow any reader to use the page controls."""
-        return True
-
     async def on_timeout(self) -> None:
-        """Handle timeout."""
+        """Disable the page buttons; an account dropdown on the post keeps working."""
         for item in self.children:
-            item.disabled = True
+            if isinstance(item, discord.ui.Button):
+                item.disabled = True
         if self.message is not None:
             try:
                 await self.message.edit(view=self)
@@ -63,7 +78,7 @@ class Paginator(discord.ui.View):
                 LOGGER.debug("Could not disable a timed-out paginator", exc_info=True)
 
     async def _go_to(self, page: int, interaction: discord.Interaction) -> None:
-        """Handle to."""
+        """Show a page."""
         self.page = min(max(page, 0), self.max_page)
         self._sync_buttons()
         await interaction.response.edit_message(embed=self.render(), view=self)

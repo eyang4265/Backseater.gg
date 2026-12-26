@@ -7,11 +7,14 @@ Finished ARAM: Mayhem, Clash, and ARAM Clash embeds use purple. Automatic
 announcements reuse saved lobby/champion rows if Riot returns 403 after the
 game ends, showing an approximate duration minus two minutes for polling delay.
 These notices omit scores and post-game controls when results are unavailable.
-Arena chart bars match the team heading colors and retain placement labels.
+Arena heads each team with its circle and placement (`🔵 1st`), then its average rank
+(`Silver I · 30 LP`). Each player takes two lines: name, then K/D/A and any marker.
+Chart bars match the circles and retain placement labels. Arena shows no kill score.
 
-Usage: `/match [server] [username] [match_id] [position]`. `username` accepts a
-League or Discord name. `match_id` accepts a full match ID or recent-game number
-from 1 to 20; `position` selects a player from the match.
+Usage: `/match [server] [username]`. It shows the player's latest match.
+`username` accepts a League or Discord name. The default is the player's main;
+for an alt, enter its `Name#Tag`. The Account dropdown shows the latest match
+of another linked account.
 
 Partymates are admitted during a current same-team live game after two prior
 completed games together in the same queue within seven days. Viewing a
@@ -49,6 +52,14 @@ Unavailable results and remakes do not qualify.
 replaces it for demotions to a lower division or tier. Historical matches need
 saved rank-change evidence.
 
-🖐️ appears beside a featured player's K/D/A for at least one pentakill reported
+Featured players above the team columns are listed Top to Support; their K/D/A is
+in the columns. Modes without roles, such as ARAM, are not sorted by role.
+Long names in the team columns are shortened with `…` to stay on one line, except in
+Arena. The lines above never show a `#tag` and shorten a name only if its line would
+wrap; their OP.GG links still open the right player. For ranked games the bot recorded, those lines
+show the rank, win rate, and LP change saved for that match. Games recorded before win
+rates were saved show one only if they are the player's latest.
+
+🖐️ appears beside a featured player's name for at least one pentakill reported
 by Riot in that match, alongside any streak or rank-change icon. It applies to
 every League queue with available results, including Mayhem and Clash.

@@ -6,7 +6,9 @@ from collections import defaultdict
 from dataclasses import dataclass
 from typing import Any
 
+from .ddragon import champion_key
 from .champstats import ALL_GAMES, ALL_ROLES, ROLE_POSITION_IDS, queue_ids_for_scope
+from .history import player_result
 from .timeline import MatchTimeline, opponent_participant_id
 
 
@@ -43,6 +45,7 @@ class CounterStatsReport:
     enemy_role: str = ALL_ROLES
     usage_filter: bool = False
     laning: bool = False
+    partial: bool = False  # Whether some of the player's games could not be loaded.
 
     @property
     def losses(self) -> int:
@@ -64,6 +67,7 @@ def aggregate(
     min_usage_rate: float = 0.0,
     timelines: dict[str, dict[str, Any]] | None = None,
     laning: bool = False,
+    remake_lp: dict[str, int] | None = None,
 ) -> CounterStatsReport:
     """Aggregate one row per enemy champion in each eligible completed game.
 
@@ -75,11 +79,12 @@ def aggregate(
     below that share of eligible games. When ``laning`` is true, a game is a
     win when the selected player has more total gold than their direct role
     opponent at 15:00; ties and unavailable checkpoints are excluded.
+    ``remake_lp`` holds the player's recorded LP by match ID, which decides remakes.
     """
     allowed_queues = queue_ids_for_scope(queue_scope)
     allowed_player_positions = ROLE_POSITION_IDS.get(role) if role != ALL_ROLES else None
     allowed_enemy_positions = ROLE_POSITION_IDS.get(enemy_role) if enemy_role != ALL_ROLES else None
-    champion_key = champion.casefold()
+    wanted = champion_key(champion)
     seen_matches: set[str] = set()
     records: dict[str, list[Any]] = defaultdict(lambda: [0, 0, ""])
     games = wins = 0
@@ -97,13 +102,14 @@ def aggregate(
         if not isinstance(participants, list):
             continue
         player = next((row for row in participants if isinstance(row, dict) and row.get("puuid") == puuid), None)
-        if player is None or str(player.get("championName", "")).casefold() != champion_key:
+        if player is None or champion_key(player.get("championName")) != wanted:
             continue
         if allowed_player_positions is not None:
             position = str(player.get("teamPosition") or player.get("individualPosition") or "").upper()
             if position not in allowed_player_positions:
                 continue
-        if player.get("gameEndedInEarlySurrender"):
+        result = player_result(info, player, (remake_lp or {}).get(match_id))
+        if result is None:
             continue
         player_team = player.get("teamId")
         enemy_names = {
@@ -136,7 +142,7 @@ def aggregate(
                 continue
             win = mine["gold"] > theirs["gold"]
         else:
-            win = bool(player.get("win"))
+            win = result
         if match_id:
             seen_matches.add(match_id)
         games += 1

@@ -8,7 +8,7 @@ from unittest.mock import MagicMock
 
 from bot_app.lane_matchups import collect
 from bot_app.match_cache import MatchCache
-from bot_app.services.riot_api import RiotAPIError
+from bot_app.riot import RiotAPIError
 
 
 def _participant(pid, puuid, team_id, position, champion_id):
@@ -39,7 +39,7 @@ def _match(match_id, puuids, *, queue_id=420, duration=1200):
         "info": {
             "queueId": queue_id,
             "gameDuration": duration,
-            "gameVersion": "14.16.1.1",
+            "gameVersion": "16.16.1.1",
             "platformId": "NA1",
             "participants": participants,
         }

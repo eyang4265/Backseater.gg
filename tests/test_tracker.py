@@ -6,12 +6,17 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import AsyncMock, Mock, patch
 
+# Python 3.9 can only create this module's asyncio.Lock on the main thread before
+# another test closes its event loop, so it must not be first imported by a poll.
+import bot_app.daily_summary  # noqa: F401
 from bot_app.announce import MatchAnnouncement
 from bot_app.queues import FLEX_QUEUE_ID, SOLO_QUEUE_ID
 from bot_app.ranks import RankSnapshot
+from bot_app.request_priority import RequestPriority, background_requests, current_priority
 from bot_app.riot import RiotAPIError
 from bot_app.store import Account, PlayerState, TftPlayerState
 from bot_app.tracker import (
+    _LOBBIES,
     _AccountPoll,
     _fetch_matches,
     _poll_accounts,
@@ -22,6 +27,8 @@ from bot_app.tracker import (
     update_all_rank_snapshots,
     update_all_tft_rank_snapshots,
 )
+
+from tests.support import patch_all
 
 
 def _match(match_id: str, *, finished: bool = True, queue_id: int = SOLO_QUEUE_ID):
@@ -38,9 +45,11 @@ def _match(match_id: str, *, finished: bool = True, queue_id: int = SOLO_QUEUE_I
 
 class MatchPollTests(unittest.TestCase):
     def setUp(self) -> None:
+        _LOBBIES.clear()
+        self.addCleanup(_LOBBIES.clear)
         self._state_directory = TemporaryDirectory()
-        self._processed_path = patch(
-            "bot_app.store.PROCESSED_MATCH_IDS_PATH",
+        self._processed_path = patch_all(
+            "PROCESSED_MATCH_IDS_PATH", ("state_files", "store_tracker"),
             Path(self._state_directory.name) / "processed_matches.json",
         )
         self._processed_path.start()
@@ -63,8 +72,8 @@ class MatchPollTests(unittest.TestCase):
             status_code=404,
         )
 
-        with patch("bot_app.tracker.get_client", return_value=client), self.assertLogs(
-            "bot_app.tracker", level="WARNING"
+        with patch_all("get_client", ("tracker_league", "tracker_tft"), return_value=client), self.assertLogs(
+            "bot_app.tracker_league", level="WARNING"
         ) as logs:
             self.assertEqual(_fetch_matches(polls), {})
 
@@ -83,9 +92,9 @@ class MatchPollTests(unittest.TestCase):
         client = Mock()
         client.match_ids.return_value = ["NA1_SHARED"]
         with (
-            patch("bot_app.tracker.get_client", return_value=client),
-            patch("bot_app.tracker.load_live_game_state", return_value={}),
-            patch("bot_app.tracker.load_live_game_messages", return_value={}),
+            patch_all("get_client", ("tracker_league", "tracker_tft"), return_value=client),
+            patch_all("load_live_game_state", ("tracker_league", "tracker"), return_value={}),
+            patch_all("load_live_game_messages", ("tracker_league", "tracker"), return_value={}),
         ):
             polls = _poll_accounts(
                 accounts,
@@ -104,11 +113,11 @@ class MatchPollTests(unittest.TestCase):
             "2": PlayerState(matches=["NA1_2", "NA1_SHARED"]),
         }
         with (
-            patch("bot_app.tracker.load_accounts", return_value={}),
-            patch("bot_app.tracker.load_tracker_state", return_value=state),
-            patch("bot_app.tracker._poll_accounts", return_value=[]),
-            patch("bot_app.tracker._fetch_matches", return_value={}),
-            patch("bot_app.tracker.save_tracker_state") as save_state,
+            patch_all("load_accounts", ("tracker_ranks", "tracker_league"), return_value={}),
+            patch_all("load_tracker_state", ("tracker_ranks", "tracker_league"), return_value=state),
+            patch("bot_app.tracker_league._poll_accounts", return_value=[]),
+            patch("bot_app.tracker_league._fetch_matches", return_value={}),
+            patch_all("save_tracker_state", ("tracker_ranks", "tracker_league")) as save_state,
         ):
             self.assertEqual(collect_new_matches(), [])
 
@@ -126,9 +135,9 @@ class MatchPollTests(unittest.TestCase):
         client.match_ids.return_value = []
 
         with (
-            patch("bot_app.tracker.get_client", return_value=client),
-            patch("bot_app.tracker.load_live_game_state", return_value={"1": "NA1:123"}),
-            patch("bot_app.tracker.load_live_game_messages", return_value={}),
+            patch_all("get_client", ("tracker_league", "tracker_tft"), return_value=client),
+            patch_all("load_live_game_state", ("tracker_league", "tracker"), return_value={"1": "NA1:123"}),
+            patch_all("load_live_game_messages", ("tracker_league", "tracker"), return_value={}),
         ):
             polls = _poll_accounts({"1": account}, {"1": state}, set())
 
@@ -142,12 +151,12 @@ class MatchPollTests(unittest.TestCase):
         client.match_ids.return_value = []
 
         with (
-            patch("bot_app.tracker.get_client", return_value=client),
-            patch(
-                "bot_app.tracker.load_live_game_state",
+            patch_all("get_client", ("tracker_league", "tracker_tft"), return_value=client),
+            patch_all(
+                "load_live_game_state", ("tracker_league", "tracker"),
                 return_value={"1": "NA1:123"},
             ),
-            patch("bot_app.tracker.load_live_game_messages", return_value={"NA1:123": []}),
+            patch_all("load_live_game_messages", ("tracker_league", "tracker"), return_value={"NA1:123": []}),
         ):
             polls = _poll_accounts(
                 {"1": playing, "2": unrelated},
@@ -167,11 +176,11 @@ class MatchPollTests(unittest.TestCase):
         client.match_ids.return_value = []
 
         with (
-            patch("bot_app.tracker.get_client", return_value=client),
-            patch("bot_app.tracker.load_live_game_state", return_value={}),
-            patch("bot_app.tracker.load_live_game_messages", return_value={"NA1:123": []}),
+            patch_all("get_client", ("tracker_league", "tracker_tft"), return_value=client),
+            patch_all("load_live_game_state", ("tracker_league", "tracker"), return_value={}),
+            patch_all("load_live_game_messages", ("tracker_league", "tracker"), return_value={"NA1:123": []}),
             patch(
-                "bot_app.tracker.load_live_game_snapshots",
+                "bot_app.tracker_league.load_live_game_snapshots",
                 return_value={
                     "NA1:123": {
                         "game": {
@@ -184,21 +193,45 @@ class MatchPollTests(unittest.TestCase):
                     }
                 },
             ),
-            patch("bot_app.tracker.load_embed_button_states", return_value=[]),
+            patch("bot_app.tracker_league.load_embed_button_states", return_value=[]) as saved_views,
         ):
             polls = _poll_accounts(
                 {"1": account}, {"1": PlayerState()}, set()
             )
+        saved_views.assert_not_called()
 
         client.match.side_effect = RiotAPIError("HTTP 404", status_code=404)
-        with patch("bot_app.tracker.get_client", return_value=client), self.assertLogs(
-            "bot_app.tracker", level="DEBUG"
+        with patch_all("get_client", ("tracker_league", "tracker_tft"), return_value=client), self.assertLogs(
+            "bot_app.tracker_league", level="DEBUG"
         ) as logs:
             _fetch_matches(polls)
         self.assertIn(
             "Match NA1_123 for saved live-game announcement is not published yet: HTTP 404",
             logs.output[0],
         )
+
+    def test_saved_live_view_is_the_fallback_for_a_missing_snapshot(self) -> None:
+        """Only a finished lobby without a snapshot queries saved live views."""
+        account = Account("1", "p1", "NA1", "Player#NA1")
+        client = Mock()
+        client.match_ids.return_value = []
+        payload = {
+            "game": {"platformId": "NA1", "gameId": 123},
+            "highlight_puuids": ["p1"],
+        }
+        with (
+            patch_all("get_client", ("tracker_league", "tracker_tft"), return_value=client),
+            patch_all("load_live_game_state", ("tracker_league", "tracker"), return_value={}),
+            patch_all("load_live_game_messages", ("tracker_league", "tracker"), return_value={"NA1:123": []}),
+            patch("bot_app.tracker_league.load_live_game_snapshots", return_value={}),
+            patch(
+                "bot_app.tracker_league.load_embed_button_states",
+                return_value=[{"kind": "live_game", "payload": payload}],
+            ) as saved_views,
+        ):
+            polls = _poll_accounts({"1": account}, {"1": PlayerState()}, set())
+        saved_views.assert_called_once_with(kinds=("live_game",))
+        self.assertEqual(polls[0].finished_live_match_payloads, {"NA1_123": payload})
 
     def test_finished_mayhem_and_clash_403_become_completion_notices(self) -> None:
         """A denied result is final only after Spectator retired the live lobby."""
@@ -227,15 +260,15 @@ class MatchPollTests(unittest.TestCase):
             with self.subTest(queue_id=queue_id):
                 poll.finished_live_match_payloads["NA1_123"]["game"]["gameQueueConfigId"] = queue_id
                 with (
-                    patch("bot_app.tracker.get_client", return_value=client),
-                    patch("bot_app.tracker.time.time", return_value=1_700_000_000),
+                    patch_all("get_client", ("tracker_league", "tracker_tft"), return_value=client),
+                    patch("bot_app.tracker_league.time.time", return_value=1_700_000_000),
                 ):
                     match = _fetch_matches([poll])["NA1_123"]
 
                 # Short games must not become negative after the correction.
                 with (
-                    patch("bot_app.tracker.get_client", return_value=client),
-                    patch("bot_app.tracker.time.time", return_value=1_699_999_060),
+                    patch_all("get_client", ("tracker_league", "tracker_tft"), return_value=client),
+                    patch("bot_app.tracker_league.time.time", return_value=1_699_999_060),
                 ):
                     short_match = _fetch_matches([poll])["NA1_123"]
                 self.assertEqual(short_match["info"]["estimatedGameDuration"], 0)
@@ -260,21 +293,21 @@ class MatchPollTests(unittest.TestCase):
                 expected_pending_match_ids={"NA1_123"},
                 finished_live_match_payloads={"NA1_123": payload},
             )
-            with self.subTest(queue_id=queue_id, status=404), patch(
-                "bot_app.tracker.get_client", return_value=client
+            with self.subTest(queue_id=queue_id, status=404), patch_all(
+                "get_client", ("tracker_league", "tracker_tft"), return_value=client
             ):
                 client.match.side_effect = RiotAPIError("HTTP 404", status_code=404)
                 result = _fetch_matches([poll])["NA1_123"]
                 self.assertTrue(result["info"]["resultUnavailable"])
                 self.assertEqual(result["info"]["queueId"], queue_id)
             for status in (429, 500):
-                with self.subTest(queue_id=queue_id, status=status), patch(
-                    "bot_app.tracker.get_client", return_value=client
+                with self.subTest(queue_id=queue_id, status=status), patch_all(
+                    "get_client", ("tracker_league", "tracker_tft"), return_value=client
                 ):
                     client.match.side_effect = RiotAPIError("HTTP error", status_code=status)
                     self.assertEqual(_fetch_matches([poll]), {})
-            with self.subTest(queue_id=queue_id, status=200), patch(
-                "bot_app.tracker.get_client", return_value=client
+            with self.subTest(queue_id=queue_id, status=200), patch_all(
+                "get_client", ("tracker_league", "tracker_tft"), return_value=client
             ):
                 client.match.side_effect = None
                 client.match.return_value = _match("NA1_123", queue_id=queue_id)
@@ -293,7 +326,7 @@ class MatchPollTests(unittest.TestCase):
         client = Mock()
         client.match.side_effect = RiotAPIError("HTTP 403", status_code=403)
 
-        with patch("bot_app.tracker.get_client", return_value=client):
+        with patch_all("get_client", ("tracker_league", "tracker_tft"), return_value=client):
             self.assertEqual(_fetch_matches([poll]), {})
 
     def test_normal_history_404_remains_a_warning(self) -> None:
@@ -303,8 +336,8 @@ class MatchPollTests(unittest.TestCase):
         client = Mock()
         client.match.side_effect = RiotAPIError("HTTP 404", status_code=404)
 
-        with patch("bot_app.tracker.get_client", return_value=client), self.assertLogs(
-            "bot_app.tracker", level="WARNING"
+        with patch_all("get_client", ("tracker_league", "tracker_tft"), return_value=client), self.assertLogs(
+            "bot_app.tracker_league", level="WARNING"
         ) as logs:
             _fetch_matches(polls)
 
@@ -322,13 +355,13 @@ class MatchPollTests(unittest.TestCase):
         ]
 
         with (
-            patch("bot_app.tracker.load_accounts", return_value={"1": playing, "2": unrelated}),
-            patch("bot_app.tracker.load_teammates", return_value={}),
-            patch("bot_app.tracker.load_tracker_state", return_value=states),
-            patch("bot_app.tracker._poll_accounts", return_value=polls),
-            patch("bot_app.tracker._fetch_matches", return_value={"NA1_123": match}),
-            patch("bot_app.tracker.save_tracker_state"),
-            patch("bot_app.announce.ddragon.catalog", return_value=None),
+            patch_all("load_accounts", ("tracker_ranks", "tracker_league"), return_value={"1": playing, "2": unrelated}),
+            patch("bot_app.tracker_league.load_teammates", return_value={}),
+            patch_all("load_tracker_state", ("tracker_ranks", "tracker_league"), return_value=states),
+            patch("bot_app.tracker_league._poll_accounts", return_value=polls),
+            patch("bot_app.tracker_league._fetch_matches", return_value={"NA1_123": match}),
+            patch_all("save_tracker_state", ("tracker_ranks", "tracker_league")),
+            patch("bot_app.announce_formatting.ddragon.catalog", return_value=None),
         ):
             announcements = collect_new_matches()
 
@@ -349,18 +382,18 @@ class MatchPollTests(unittest.TestCase):
         match["info"]["participants"].append({"puuid": "mate", "win": True})
         poll = _AccountPoll(account, state, ["NA1_1"])
         with (
-            patch("bot_app.tracker.load_accounts", return_value={"1": account}),
-            patch("bot_app.tracker.load_teammates", return_value={"mate": teammate}),
-            patch("bot_app.tracker.load_tracker_state", return_value={"1": state}),
-            patch("bot_app.tracker._poll_accounts", return_value=[poll]),
-            patch("bot_app.tracker._fetch_matches", return_value={"NA1_1": match}),
-            patch("bot_app.tracker.fetch_ranks") as ranks,
-            patch("bot_app.tracker.save_tracker_state"),
-            patch("bot_app.announce.ddragon.catalog", return_value=None),
-            patch("bot_app.announce.emoji_lookup.champion_emoji", return_value=None),
+            patch_all("load_accounts", ("tracker_ranks", "tracker_league"), return_value={"1": account}),
+            patch("bot_app.tracker_league.load_teammates", return_value={"mate": teammate}),
+            patch_all("load_tracker_state", ("tracker_ranks", "tracker_league"), return_value={"1": state}),
+            patch("bot_app.tracker_league._poll_accounts", return_value=[poll]),
+            patch("bot_app.tracker_league._fetch_matches", return_value={"NA1_1": match}),
+            patch_all("fetch_ranks", ("tracker_ranks", "tracker_league")) as ranks,
+            patch_all("save_tracker_state", ("tracker_ranks", "tracker_league")),
+            patch("bot_app.announce_formatting.ddragon.catalog", return_value=None),
+            patch("bot_app.announce_formatting.emoji_lookup.champion_emoji", return_value=None),
         ):
             announcement, = collect_new_matches()
-        self.assertIn("Mate#NA1", announcement.text)
+        self.assertIn("[Mate](", announcement.text)
         self.assertEqual(announcement.highlight_puuids, {"p1", "mate"})
         ranks.assert_not_called()
 
@@ -382,20 +415,20 @@ class MatchPollTests(unittest.TestCase):
             return MatchAnnouncement("ok", "Victory", match, {p.puuid for p in players})
 
         with (
-            patch("bot_app.tracker.load_accounts", return_value={"1": account}),
-            patch("bot_app.tracker.load_teammates", return_value={"mate": teammate}),
-            patch("bot_app.tracker.load_tracker_state", return_value=state),
-            patch("bot_app.tracker._poll_accounts", return_value=[poll]),
-            patch("bot_app.tracker._fetch_matches", return_value={"NA1_1": match}),
-            patch(
-                "bot_app.tracker.fetch_ranks",
+            patch_all("load_accounts", ("tracker_ranks", "tracker_league"), return_value={"1": account}),
+            patch("bot_app.tracker_league.load_teammates", return_value={"mate": teammate}),
+            patch_all("load_tracker_state", ("tracker_ranks", "tracker_league"), return_value=state),
+            patch("bot_app.tracker_league._poll_accounts", return_value=[poll]),
+            patch("bot_app.tracker_league._fetch_matches", return_value={"NA1_1": match}),
+            patch_all(
+                "fetch_ranks", ("tracker_ranks", "tracker_league"),
                 side_effect=[
                     {SOLO_QUEUE_ID: RankSnapshot("GOLD", "II", 35, 6, 4)},
                     {SOLO_QUEUE_ID: RankSnapshot("GOLD", "II", 38, 6, 4)},
                 ],
             ),
-            patch("bot_app.tracker.format_match", side_effect=formatted),
-            patch("bot_app.tracker.save_tracker_state"),
+            patch_all("format_match", ("tracker_league", "tracker_tft"), side_effect=formatted),
+            patch_all("save_tracker_state", ("tracker_ranks", "tracker_league")),
         ):
             collect_new_matches()
 
@@ -420,13 +453,13 @@ class MatchPollTests(unittest.TestCase):
                 match = _match("NA1_1", queue_id=queue_id)
                 poll = _AccountPoll(account, state, ["NA1_1"])
                 with (
-                    patch("bot_app.tracker.load_accounts", return_value={"1": account}),
-                    patch("bot_app.tracker.load_tracker_state", return_value={"1": state}),
-                    patch("bot_app.tracker._poll_accounts", return_value=[poll]),
-                    patch("bot_app.tracker._fetch_matches", return_value={"NA1_1": match}),
-                    patch("bot_app.tracker.fetch_ranks") as ranks,
-                    patch("bot_app.tracker.save_tracker_state"),
-                    patch("bot_app.announce.ddragon.catalog", return_value=None),
+                    patch_all("load_accounts", ("tracker_ranks", "tracker_league"), return_value={"1": account}),
+                    patch_all("load_tracker_state", ("tracker_ranks", "tracker_league"), return_value={"1": state}),
+                    patch("bot_app.tracker_league._poll_accounts", return_value=[poll]),
+                    patch("bot_app.tracker_league._fetch_matches", return_value={"NA1_1": match}),
+                    patch_all("fetch_ranks", ("tracker_ranks", "tracker_league")) as ranks,
+                    patch_all("save_tracker_state", ("tracker_ranks", "tracker_league")),
+                    patch("bot_app.announce_formatting.ddragon.catalog", return_value=None),
                 ):
                     announcements = collect_new_matches()
                 self.assertEqual(len(announcements), expected_count)
@@ -446,16 +479,16 @@ class MatchPollTests(unittest.TestCase):
         announcement = MatchAnnouncement("flex", "Victory", _match("NA1_FLEX_1", queue_id=FLEX_QUEUE_ID), {"p1"})
 
         with (
-            patch("bot_app.tracker.load_accounts", return_value={"1": account}),
-            patch("bot_app.tracker.load_tracker_state", return_value={"1": state}),
-            patch("bot_app.tracker._poll_accounts", return_value=[poll]),
+            patch_all("load_accounts", ("tracker_ranks", "tracker_league"), return_value={"1": account}),
+            patch_all("load_tracker_state", ("tracker_ranks", "tracker_league"), return_value={"1": state}),
+            patch("bot_app.tracker_league._poll_accounts", return_value=[poll]),
             patch(
-                "bot_app.tracker._fetch_matches",
+                "bot_app.tracker_league._fetch_matches",
                 return_value={"NA1_FLEX_1": _match("NA1_FLEX_1", queue_id=FLEX_QUEUE_ID)},
             ),
-            patch("bot_app.tracker.fetch_ranks", return_value={FLEX_QUEUE_ID: RankSnapshot("GOLD", "I", 10)}),
-            patch("bot_app.tracker.format_match", return_value=announcement),
-            patch("bot_app.tracker.save_tracker_state"),
+            patch_all("fetch_ranks", ("tracker_ranks", "tracker_league"), return_value={FLEX_QUEUE_ID: RankSnapshot("GOLD", "I", 10)}),
+            patch_all("format_match", ("tracker_league", "tracker_tft"), return_value=announcement),
+            patch_all("save_tracker_state", ("tracker_ranks", "tracker_league")),
         ):
             announcements = collect_new_matches()
 
@@ -464,22 +497,52 @@ class MatchPollTests(unittest.TestCase):
 
         self.assertEqual(load_processed_match_ids(), {"NA1_FLEX_1"})
 
-    def test_startup_refresh_does_not_overwrite_an_existing_baseline(self) -> None:
-        """Verify that startup refresh does not overwrite an existing baseline."""
+    def test_startup_requests_every_league_account(self) -> None:
+        """Every tracked account is requested; saved baselines are not overwritten."""
         before = RankSnapshot("GOLD", "II", 20, 5, 4)
         after = RankSnapshot("GOLD", "II", 40, 6, 4)
-        state = {"1": PlayerState(ranks={SOLO_QUEUE_ID: before})}
+        accounts = {key: Account(key, f"p{key}", "NA1", f"P{key}#NA1") for key in "123"}
+        state = {
+            "1": PlayerState(ranks={SOLO_QUEUE_ID: before, FLEX_QUEUE_ID: RankSnapshot()}),
+            "2": PlayerState(ranks={SOLO_QUEUE_ID: before}),
+        }
         with (
-            patch("bot_app.tracker.load_tracker_state", return_value=state),
-            patch(
-                "bot_app.tracker.fetch_all_rank_snapshots",
-                return_value=({"1": {SOLO_QUEUE_ID: after}}, 0),
-            ),
-            patch("bot_app.tracker.save_tracker_state") as save,
+            patch_all("load_accounts", ("tracker_ranks", "tracker_league"), return_value=accounts),
+            patch_all("load_tracker_state", ("tracker_ranks", "tracker_league"), return_value=state),
+            patch_all(
+                "fetch_ranks", ("tracker_ranks", "tracker_league"),
+                return_value={SOLO_QUEUE_ID: after, FLEX_QUEUE_ID: after},
+            ) as fetch,
+            patch_all("save_tracker_state", ("tracker_ranks", "tracker_league")) as save,
         ):
-            self.assertEqual(update_all_rank_snapshots(), (1, 0))
+            self.assertEqual(update_all_rank_snapshots(), (3, 0))
+            self.assertEqual(sorted(c.args[0] for c in fetch.call_args_list), ["p1", "p2", "p3"])
+            save.assert_called_once_with(state)
+            fetch.reset_mock()
+            self.assertEqual(update_all_rank_snapshots(), (3, 0))
+            self.assertEqual(fetch.call_count, 3)
+            save.assert_called_once()
         self.assertEqual(state["1"].ranks[SOLO_QUEUE_ID], before)
-        save.assert_not_called()
+        self.assertEqual(state["2"].ranks, {SOLO_QUEUE_ID: before, FLEX_QUEUE_ID: after})
+
+    def test_startup_ranks_keep_their_background_priority(self) -> None:
+        """Startup requests stay behind commands inside the worker threads."""
+        accounts = {key: Account(key, f"p{key}", "NA1", f"P{key}#NA1") for key in "12"}
+        seen = []
+
+        def fetch(*_args):
+            """Record the priority this worker runs at."""
+            seen.append(current_priority())
+            return {}
+
+        with (
+            patch("bot_app.tracker_ranks.load_accounts", return_value=accounts),
+            patch("bot_app.tracker_ranks.load_tracker_state", return_value={}),
+            patch("bot_app.tracker_ranks.fetch_ranks", side_effect=fetch),
+            background_requests(),
+        ):
+            update_all_rank_snapshots()
+        self.assertEqual(seen, [RequestPriority.BACKGROUND] * 2)
 
     def test_back_to_back_games_are_announced_and_resync_rank(self) -> None:
         """Verify that back to back games are announced and resync rank."""
@@ -494,20 +557,20 @@ class MatchPollTests(unittest.TestCase):
             return MatchAnnouncement("ok", "Victory", match, {"p1"})
 
         with (
-            patch("bot_app.tracker.load_accounts", return_value={"1": account}),
-            patch("bot_app.tracker.load_tracker_state", return_value={"1": state}),
-            patch("bot_app.tracker._poll_accounts", return_value=[poll]),
+            patch_all("load_accounts", ("tracker_ranks", "tracker_league"), return_value={"1": account}),
+            patch_all("load_tracker_state", ("tracker_ranks", "tracker_league"), return_value={"1": state}),
+            patch("bot_app.tracker_league._poll_accounts", return_value=[poll]),
             patch(
-                "bot_app.tracker._fetch_matches",
+                "bot_app.tracker_league._fetch_matches",
                 return_value={"NA1_1": _match("NA1_1"), "NA1_2": _match("NA1_2")},
             ),
-            patch(
-                "bot_app.tracker.fetch_ranks",
+            patch_all(
+                "fetch_ranks", ("tracker_ranks", "tracker_league"),
                 return_value={SOLO_QUEUE_ID: RankSnapshot("GOLD", "I", 10, 7, 4)},
             ),
-            patch("bot_app.tracker.format_match", side_effect=formatted),
-            patch(
-                "bot_app.tracker.save_tracker_state",
+            patch_all("format_match", ("tracker_league", "tracker_tft"), side_effect=formatted),
+            patch_all(
+                "save_tracker_state", ("tracker_ranks", "tracker_league"),
                 side_effect=lambda value: saved.update(value),
             ),
         ):
@@ -528,19 +591,19 @@ class MatchPollTests(unittest.TestCase):
         state = PlayerState(ranks={SOLO_QUEUE_ID: before})
         poll = _AccountPoll(account, state, ["NA1_1"])
         with (
-            patch("bot_app.tracker.load_accounts", return_value={"1": account}),
-            patch("bot_app.tracker.load_tracker_state", return_value={"1": state}),
-            patch("bot_app.tracker._poll_accounts", return_value=[poll]),
+            patch_all("load_accounts", ("tracker_ranks", "tracker_league"), return_value={"1": account}),
+            patch_all("load_tracker_state", ("tracker_ranks", "tracker_league"), return_value={"1": state}),
+            patch("bot_app.tracker_league._poll_accounts", return_value=[poll]),
             patch(
-                "bot_app.tracker._fetch_matches",
+                "bot_app.tracker_league._fetch_matches",
                 return_value={"NA1_1": _match("NA1_1", finished=False)},
             ),
-            patch(
-                "bot_app.tracker.fetch_ranks",
+            patch_all(
+                "fetch_ranks", ("tracker_ranks", "tracker_league"),
                 return_value={SOLO_QUEUE_ID: RankSnapshot("GOLD", "II", 40)},
             ),
-            patch("bot_app.tracker.format_match", return_value=None),
-            patch("bot_app.tracker.save_tracker_state"),
+            patch_all("format_match", ("tracker_league", "tracker_tft"), return_value=None),
+            patch_all("save_tracker_state", ("tracker_ranks", "tracker_league")),
         ):
             self.assertEqual(collect_new_matches(), [])
         self.assertEqual(state.matches, [])
@@ -558,15 +621,15 @@ class MatchPollTests(unittest.TestCase):
             """Handle once."""
             poll = _AccountPoll(account, state, ["NA1_1"])
             with (
-                patch("bot_app.tracker.load_accounts", return_value={"1": account}),
-                patch("bot_app.tracker.load_tracker_state", return_value={"1": state}),
-                patch("bot_app.tracker._poll_accounts", return_value=[poll]),
+                patch_all("load_accounts", ("tracker_ranks", "tracker_league"), return_value={"1": account}),
+                patch_all("load_tracker_state", ("tracker_ranks", "tracker_league"), return_value={"1": state}),
+                patch("bot_app.tracker_league._poll_accounts", return_value=[poll]),
                 patch(
-                    "bot_app.tracker._fetch_matches", return_value={"NA1_1": malformed}
+                    "bot_app.tracker_league._fetch_matches", return_value={"NA1_1": malformed}
                 ),
-                patch("bot_app.tracker.fetch_ranks") as fetch,
-                patch("bot_app.tracker.save_tracker_state"),
-                patch("bot_app.announce.ddragon.catalog", return_value=None),
+                patch_all("fetch_ranks", ("tracker_ranks", "tracker_league")) as fetch,
+                patch_all("save_tracker_state", ("tracker_ranks", "tracker_league")),
+                patch("bot_app.announce_formatting.ddragon.catalog", return_value=None),
             ):
                 self.assertEqual(collect_new_matches(), [])
                 fetch.assert_not_called()
@@ -578,6 +641,10 @@ class MatchPollTests(unittest.TestCase):
 
 
 class LivePollTests(unittest.TestCase):
+    def setUp(self) -> None:
+        _LOBBIES.clear()
+        self.addCleanup(_LOBBIES.clear)
+
     def test_mayhem_summary_includes_linked_teammates_without_polling_them(self) -> None:
         """Non-ranked teammates survive formatting and saved live payloads."""
         from bot_app.announcement_models import live_game_announcement_payload
@@ -599,17 +666,17 @@ class LivePollTests(unittest.TestCase):
                 client.active_game.return_value = game
                 client.match.return_value = None
                 with (
-                    patch("bot_app.tracker.load_accounts", return_value={"1": account}),
-                    patch("bot_app.tracker.load_teammates", return_value={"mate": teammate, "absent": absent}),
-                    patch("bot_app.tracker.load_live_game_state", return_value={}),
-                    patch("bot_app.tracker.load_tracker_state", return_value={}),
-                    patch("bot_app.tracker.get_client", return_value=client),
-                    patch("bot_app.tracker.fetch_ranks", return_value=None) as ranks,
-                    patch("bot_app.announce.fetch_rank", return_value=None),
-                    patch("bot_app.tracker.save_live_game_state"),
-                    patch("bot_app.tracker.save_tracker_state") as save_ranks,
-                    patch("bot_app.announce.ddragon.catalog", return_value=None),
-                    patch("bot_app.announce.emoji_lookup.champion_emoji", return_value=None),
+                    patch_all("load_accounts", ("tracker_ranks", "tracker_league"), return_value={"1": account}),
+                    patch("bot_app.tracker_league.load_teammates", return_value={"mate": teammate, "absent": absent}),
+                    patch_all("load_live_game_state", ("tracker_league", "tracker"), return_value={}),
+                    patch_all("load_tracker_state", ("tracker_ranks", "tracker_league"), return_value={}),
+                    patch_all("get_client", ("tracker_league", "tracker_tft"), return_value=client),
+                    patch_all("fetch_ranks", ("tracker_ranks", "tracker_league"), return_value=None) as ranks,
+                    patch("bot_app.announce_formatting.fetch_rank", return_value=None),
+                    patch("bot_app.tracker_league.save_live_game_state"),
+                    patch_all("save_tracker_state", ("tracker_ranks", "tracker_league")) as save_ranks,
+                    patch("bot_app.announce_formatting.ddragon.catalog", return_value=None),
+                    patch("bot_app.announce_formatting.emoji_lookup.champion_emoji", return_value=None),
                 ):
                     announcement, = collect_new_live_games()
                 self.assertIn("Mate#NA1", announcement.text)
@@ -641,23 +708,23 @@ class LivePollTests(unittest.TestCase):
             return Mock()
 
         with (
-            patch("bot_app.tracker.load_accounts", return_value={"1": account}),
-            patch("bot_app.tracker.load_teammates", return_value={"mate": teammate}),
-            patch("bot_app.tracker.load_live_game_state", return_value={}),
-            patch("bot_app.tracker.load_tracker_state", return_value={}),
-            patch("bot_app.tracker.get_client", return_value=client),
-            patch(
-                "bot_app.tracker.fetch_ranks",
+            patch_all("load_accounts", ("tracker_ranks", "tracker_league"), return_value={"1": account}),
+            patch("bot_app.tracker_league.load_teammates", return_value={"mate": teammate}),
+            patch_all("load_live_game_state", ("tracker_league", "tracker"), return_value={}),
+            patch_all("load_tracker_state", ("tracker_ranks", "tracker_league"), return_value={}),
+            patch_all("get_client", ("tracker_league", "tracker_tft"), return_value=client),
+            patch_all(
+                "fetch_ranks", ("tracker_ranks", "tracker_league"),
                 return_value={
                     SOLO_QUEUE_ID: RankSnapshot("GOLD", "II", 20, 5, 4)
                 },
             ),
-            patch("bot_app.tracker.save_live_game_state"),
-            patch(
-                "bot_app.tracker.save_tracker_state",
+            patch("bot_app.tracker_league.save_live_game_state"),
+            patch_all(
+                "save_tracker_state", ("tracker_ranks", "tracker_league"),
                 side_effect=lambda value: saved.update(value),
             ),
-            patch("bot_app.tracker.format_live_game", side_effect=formatted),
+            patch_all("format_live_game", ("tracker_league", "tracker_tft"), side_effect=formatted),
         ):
             self.assertEqual(len(collect_new_live_games()), 1)
 
@@ -681,11 +748,11 @@ class LivePollTests(unittest.TestCase):
         client.match.return_value = None
         announcement = Mock()
         with (
-            patch("bot_app.tracker.load_accounts", return_value=accounts),
-            patch("bot_app.tracker.load_live_game_state", return_value={}),
-            patch("bot_app.tracker.get_client", return_value=client),
-            patch("bot_app.tracker.save_live_game_state"),
-            patch("bot_app.tracker.format_live_game", return_value=announcement),
+            patch_all("load_accounts", ("tracker_ranks", "tracker_league"), return_value=accounts),
+            patch_all("load_live_game_state", ("tracker_league", "tracker"), return_value={}),
+            patch_all("get_client", ("tracker_league", "tracker_tft"), return_value=client),
+            patch("bot_app.tracker_league.save_live_game_state"),
+            patch_all("format_live_game", ("tracker_league", "tracker_tft"), return_value=announcement),
         ):
             self.assertEqual(collect_new_live_games(), [announcement])
         client.match.assert_called_once_with("NA1_123", "NA1")
@@ -700,11 +767,11 @@ class LivePollTests(unittest.TestCase):
         }
         client.match.return_value = _match("NA1_123")
         with (
-            patch("bot_app.tracker.load_accounts", return_value={"1": account}),
-            patch("bot_app.tracker.load_live_game_state", return_value={}),
-            patch("bot_app.tracker.get_client", return_value=client),
-            patch("bot_app.tracker.save_live_game_state"),
-            patch("bot_app.tracker.format_live_game") as format_live,
+            patch_all("load_accounts", ("tracker_ranks", "tracker_league"), return_value={"1": account}),
+            patch_all("load_live_game_state", ("tracker_league", "tracker"), return_value={}),
+            patch_all("get_client", ("tracker_league", "tracker_tft"), return_value=client),
+            patch("bot_app.tracker_league.save_live_game_state"),
+            patch_all("format_live_game", ("tracker_league", "tracker_tft")) as format_live,
         ):
             self.assertEqual(collect_new_live_games(), [])
         format_live.assert_not_called()
@@ -715,13 +782,13 @@ class LivePollTests(unittest.TestCase):
         client = Mock()
         client.active_game.return_value = None
         with (
-            patch("bot_app.tracker.load_accounts", return_value={"1": account}),
-            patch(
-                "bot_app.tracker.load_live_game_state",
+            patch_all("load_accounts", ("tracker_ranks", "tracker_league"), return_value={"1": account}),
+            patch_all(
+                "load_live_game_state", ("tracker_league", "tracker"),
                 return_value={"1": "NA1:1", "gone": "NA1:2"},
             ),
-            patch("bot_app.tracker.get_client", return_value=client),
-            patch("bot_app.tracker.save_live_game_state") as save,
+            patch_all("get_client", ("tracker_league", "tracker_tft"), return_value=client),
+            patch("bot_app.tracker_league.save_live_game_state") as save,
         ):
             self.assertEqual(collect_new_live_games(), [])
         # "gone" is no longer tracked and "1" is confirmed out of any game.
@@ -756,12 +823,12 @@ class LivePollTests(unittest.TestCase):
         from bot_app.tracker import _stale_live_game_message_keys
 
         with (
-            patch(
-                "bot_app.tracker.load_live_game_state",
+            patch_all(
+                "load_live_game_state", ("tracker_league", "tracker"),
                 return_value={"1": "NA1:1"},
             ),
-            patch(
-                "bot_app.tracker.load_live_game_messages",
+            patch_all(
+                "load_live_game_messages", ("tracker_league", "tracker"),
                 return_value={"NA1:1": [[1, 2]], "NA1:2": [[3, 4]]},
             ),
         ):
@@ -773,16 +840,119 @@ class LivePollTests(unittest.TestCase):
         client = Mock()
         client.active_game.side_effect = RiotAPIError("boom")
         with (
-            patch("bot_app.tracker.load_accounts", return_value={"1": account}),
-            patch(
-                "bot_app.tracker.load_live_game_state",
+            patch_all("load_accounts", ("tracker_ranks", "tracker_league"), return_value={"1": account}),
+            patch_all(
+                "load_live_game_state", ("tracker_league", "tracker"),
                 return_value={"1": "NA1:1"},
             ),
-            patch("bot_app.tracker.get_client", return_value=client),
-            patch("bot_app.tracker.save_live_game_state") as save,
+            patch_all("get_client", ("tracker_league", "tracker_tft"), return_value=client),
+            patch("bot_app.tracker_league.save_live_game_state") as save,
         ):
             self.assertEqual(collect_new_live_games(), [])
         save.assert_not_called()
+
+
+class RunningLobbyTests(unittest.TestCase):
+    """Results are requested when a game ends, not while it is running."""
+
+    def setUp(self) -> None:
+        _LOBBIES.clear()
+        self.addCleanup(_LOBBIES.clear)
+        self.now = 1000.0
+        self.account = Account("1", "p1", "NA1", "Player#NA1")
+        self.live_state = {}
+        self.messages = {}
+        self.snapshots = {}
+        self.client = Mock()
+        self.client.match_ids.return_value = []
+        self.client.match.return_value = None
+
+        def save(state):
+            self.live_state = dict(state)
+
+        for target, replacement in {
+            "get_client": Mock(return_value=self.client),
+            "get_settings": Mock(return_value=Mock(poll_interval_seconds=120)),
+            "load_accounts": Mock(return_value={"1": self.account}),
+            "load_teammates": Mock(return_value={}),
+            "load_tracker_state": Mock(return_value={}),
+            "load_live_game_state": Mock(side_effect=lambda: dict(self.live_state)),
+            "save_live_game_state": Mock(side_effect=save),
+            "load_live_game_messages": Mock(side_effect=lambda: self.messages),
+            "load_live_game_snapshots": Mock(side_effect=lambda: self.snapshots),
+            "load_embed_button_states": Mock(return_value=[]),
+            "format_live_game": Mock(return_value=None),
+            "time.monotonic": Mock(side_effect=lambda: self.now),
+        }.items():
+            patcher = patch(f"bot_app.tracker_league.{target}", new=replacement)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def live_poll(self, queue_id=SOLO_QUEUE_ID, *, playing=True) -> None:
+        self.client.active_game.return_value = (
+            {"gameId": 123, "gameQueueConfigId": queue_id, "participants": [{"puuid": "p1"}]}
+            if playing
+            else None
+        )
+        collect_new_live_games()
+
+    def candidates(self) -> list:
+        return _poll_accounts({"1": self.account}, {"1": PlayerState()}, set())[0].new_match_ids
+
+    def test_no_result_request_until_the_game_ends(self) -> None:
+        for queue_id in (SOLO_QUEUE_ID, 2400):
+            with self.subTest(queue_id=queue_id):
+                _LOBBIES.clear()
+                self.live_poll(queue_id)
+                self.now += 80
+                self.assertEqual(self.candidates(), [])
+                self.live_poll(playing=False)
+                self.assertEqual(self.candidates(), ["NA1_123"])
+
+    def test_ended_lobby_requests_stop_after_a_few_polls(self) -> None:
+        self.live_poll()
+        self.live_poll(playing=False)
+        self.assertEqual([self.candidates() for _ in range(4)], [["NA1_123"]] * 3 + [[]])
+
+    def test_clash_results_are_still_requested_while_live(self) -> None:
+        for queue_id in (700, 720):
+            with self.subTest(queue_id=queue_id):
+                _LOBBIES.clear()
+                self.live_poll(queue_id)
+                self.assertEqual(self.candidates(), ["NA1_123"])
+
+    def test_history_always_surfaces_a_finished_game(self) -> None:
+        """A live record that is simply wrong cannot hide a listed match."""
+        self.live_poll()
+        self.client.match_ids.return_value = ["NA1_123"]
+        self.assertEqual(self.candidates(), ["NA1_123"])
+
+    def test_unconfirmed_live_records_are_not_trusted(self) -> None:
+        """After a restart or failed live polls the result is requested."""
+        self.live_state = {"1": "NA1:123"}
+        self.assertEqual(self.candidates(), ["NA1_123"])
+        self.live_poll()
+        self.assertEqual(self.candidates(), [])
+        self.now += 241
+        self.assertEqual(self.candidates(), ["NA1_123"])
+
+    def test_a_lobby_live_for_over_an_hour_is_requested_again(self) -> None:
+        for _ in range(31):
+            self.live_poll()
+            self.now += 120
+        self.assertEqual(self.candidates(), ["NA1_123"])
+
+    def test_ended_mayhem_keeps_its_saved_completion_payload(self) -> None:
+        """The completion notice needs the saved lobby, not a bare match id."""
+        self.live_poll(2400)
+        payload = {"game": {"gameQueueConfigId": 2400}, "highlight_puuids": ["p1"]}
+        self.messages, self.snapshots = {"NA1:123": [[1, 2]]}, {"NA1:123": payload}
+        self.live_poll(playing=False)
+        polls = _poll_accounts({"1": self.account}, {"1": PlayerState()}, set())
+        self.assertEqual(polls[0].new_match_ids, ["NA1_123"])
+        self.assertEqual(polls[0].finished_live_match_payloads, {"NA1_123": payload})
+        self.client.match.side_effect = RiotAPIError("HTTP 403", status_code=403)
+        self.assertTrue(_fetch_matches(polls)["NA1_123"]["info"]["resultUnavailable"])
 
 
 class TftPollTests(unittest.TestCase):
@@ -792,10 +962,10 @@ class TftPollTests(unittest.TestCase):
         client = Mock()
         client.tft_match_ids.return_value = ["NA1_2", "NA1_1"]
         with (
-            patch("bot_app.tracker.load_tft_accounts", return_value={"1": account}),
-            patch("bot_app.tracker.load_tft_tracker_state", return_value={"1": state}),
-            patch("bot_app.tracker.get_client", return_value=client),
-            patch("bot_app.tracker.save_tft_tracker_state") as save,
+            patch_all("load_tft_accounts", ("tracker_ranks", "tracker_tft"), return_value={"1": account}),
+            patch_all("load_tft_tracker_state", ("tracker_ranks", "tracker_tft"), return_value={"1": state}),
+            patch_all("get_client", ("tracker_league", "tracker_tft"), return_value=client),
+            patch_all("save_tft_tracker_state", ("tracker_ranks", "tracker_tft")) as save,
         ):
             self.assertEqual(collect_new_tft_matches(), [])
         self.assertEqual(state.matches, ["NA1_2", "NA1_1"])
@@ -808,10 +978,10 @@ class TftPollTests(unittest.TestCase):
         state = {"1": TftPlayerState(matches=["NA1_1"], initialized=True)}
         current = RankSnapshot("EMERALD", "III", 28, wins=30, losses=19)
         with (
-            patch("bot_app.tracker.load_tft_accounts", return_value={"1": account}),
-            patch("bot_app.tracker.load_tft_tracker_state", return_value=state),
-            patch("bot_app.tracker.fetch_tft_rank", return_value=current) as fetch_rank,
-            patch("bot_app.tracker.save_tft_tracker_state") as save,
+            patch_all("load_tft_accounts", ("tracker_ranks", "tracker_tft"), return_value={"1": account}),
+            patch_all("load_tft_tracker_state", ("tracker_ranks", "tracker_tft"), return_value=state),
+            patch_all("fetch_tft_rank", ("tracker_ranks", "tracker_tft"), return_value=current) as fetch_rank,
+            patch_all("save_tft_tracker_state", ("tracker_ranks", "tracker_tft")) as save,
         ):
             self.assertEqual(update_all_tft_rank_snapshots(), (1, 0))
         fetch_rank.assert_called_once_with("p1", "NA1")
@@ -824,15 +994,16 @@ class TftPollTests(unittest.TestCase):
         before = RankSnapshot("EMERALD", "III", 28)
         state = {"1": TftPlayerState(matches=["NA1_1"], initialized=True, rank=before)}
         with (
-            patch("bot_app.tracker.load_tft_accounts", return_value={"1": account}),
-            patch("bot_app.tracker.load_tft_tracker_state", return_value=state),
-            patch(
-                "bot_app.tracker.fetch_tft_rank",
+            patch_all("load_tft_accounts", ("tracker_ranks", "tracker_tft"), return_value={"1": account}),
+            patch_all("load_tft_tracker_state", ("tracker_ranks", "tracker_tft"), return_value=state),
+            patch_all(
+                "fetch_tft_rank", ("tracker_ranks", "tracker_tft"),
                 return_value=RankSnapshot("EMERALD", "II", 5),
-            ),
-            patch("bot_app.tracker.save_tft_tracker_state") as save,
+            ) as fetch_rank,
+            patch_all("save_tft_tracker_state", ("tracker_ranks", "tracker_tft")) as save,
         ):
             self.assertEqual(update_all_tft_rank_snapshots(), (0, 0))
+        fetch_rank.assert_not_called()
         self.assertEqual(state["1"].rank, before)
         save.assert_not_called()
 
@@ -850,11 +1021,11 @@ class TftPollTests(unittest.TestCase):
         client.tft_match_ids.return_value = ["NA1_2", "NA1_1"]
         client.tft_match.return_value = match
         with (
-            patch("bot_app.tracker.load_tft_accounts", return_value={"1": account}),
-            patch("bot_app.tracker.load_tft_tracker_state", return_value={"1": state}),
-            patch("bot_app.tracker.get_client", return_value=client),
-            patch("bot_app.tracker.format_match", return_value=announcement) as formatter,
-            patch("bot_app.tracker.save_tft_tracker_state"),
+            patch_all("load_tft_accounts", ("tracker_ranks", "tracker_tft"), return_value={"1": account}),
+            patch_all("load_tft_tracker_state", ("tracker_ranks", "tracker_tft"), return_value={"1": state}),
+            patch_all("get_client", ("tracker_league", "tracker_tft"), return_value=client),
+            patch_all("format_match", ("tracker_league", "tracker_tft"), return_value=announcement) as formatter,
+            patch_all("save_tft_tracker_state", ("tracker_ranks", "tracker_tft")),
         ):
             self.assertEqual(collect_new_tft_matches(), [announcement])
         self.assertEqual(state.matches, ["NA1_1", "NA1_2"])
@@ -879,11 +1050,11 @@ class TftPollTests(unittest.TestCase):
         client.tft_match.return_value = match
         after = RankSnapshot("GOLD", "IV", 75, wins=5, losses=3)
         with (
-            patch("bot_app.tracker.load_tft_accounts", return_value={"1": account}),
-            patch("bot_app.tracker.load_tft_tracker_state", return_value={"1": state}),
-            patch("bot_app.tracker.get_client", return_value=client),
-            patch("bot_app.tracker.fetch_tft_rank", return_value=after) as fetch_rank,
-            patch("bot_app.tracker.save_tft_tracker_state"),
+            patch_all("load_tft_accounts", ("tracker_ranks", "tracker_tft"), return_value={"1": account}),
+            patch_all("load_tft_tracker_state", ("tracker_ranks", "tracker_tft"), return_value={"1": state}),
+            patch_all("get_client", ("tracker_league", "tracker_tft"), return_value=client),
+            patch_all("fetch_tft_rank", ("tracker_ranks", "tracker_tft"), return_value=after) as fetch_rank,
+            patch_all("save_tft_tracker_state", ("tracker_ranks", "tracker_tft")),
         ):
             announcements = collect_new_tft_matches()
         fetch_rank.assert_called_once_with("p1", "NA1")
@@ -909,12 +1080,12 @@ class TftPollTests(unittest.TestCase):
         }
 
         with (
-            patch("bot_app.tracker.load_tft_accounts", return_value={"1": account}),
-            patch("bot_app.tracker.load_tft_tracker_state", return_value={"1": state}),
-            patch("bot_app.tracker.get_client", return_value=client),
-            patch("bot_app.tracker.fetch_tft_rank", side_effect=[before, after]),
-            patch("bot_app.tracker.save_tft_tracker_state") as save,
-            patch("bot_app.tracker.time.time", return_value=1000) as clock,
+            patch_all("load_tft_accounts", ("tracker_ranks", "tracker_tft"), return_value={"1": account}),
+            patch_all("load_tft_tracker_state", ("tracker_ranks", "tracker_tft"), return_value={"1": state}),
+            patch_all("get_client", ("tracker_league", "tracker_tft"), return_value=client),
+            patch_all("fetch_tft_rank", ("tracker_ranks", "tracker_tft"), side_effect=[before, after]),
+            patch_all("save_tft_tracker_state", ("tracker_ranks", "tracker_tft")) as save,
+            patch("bot_app.tracker_league.time.time", return_value=1000) as clock,
         ):
             self.assertEqual(collect_new_tft_matches(), [])
             self.assertEqual(state.matches, ["NA1_1"])
@@ -944,12 +1115,12 @@ class TftPollTests(unittest.TestCase):
         }
 
         with (
-            patch("bot_app.tracker.load_tft_accounts", return_value={"1": account}),
-            patch("bot_app.tracker.load_tft_tracker_state", return_value={"1": state}),
-            patch("bot_app.tracker.get_client", return_value=client),
-            patch("bot_app.tracker.fetch_tft_rank", return_value=None),
-            patch("bot_app.tracker.save_tft_tracker_state"),
-            patch("bot_app.tracker.time.time", return_value=1240),
+            patch_all("load_tft_accounts", ("tracker_ranks", "tracker_tft"), return_value={"1": account}),
+            patch_all("load_tft_tracker_state", ("tracker_ranks", "tracker_tft"), return_value={"1": state}),
+            patch_all("get_client", ("tracker_league", "tracker_tft"), return_value=client),
+            patch_all("fetch_tft_rank", ("tracker_ranks", "tracker_tft"), return_value=None),
+            patch_all("save_tft_tracker_state", ("tracker_ranks", "tracker_tft")),
+            patch("bot_app.tracker_league.time.time", return_value=1240),
         ):
             announcements = collect_new_tft_matches()
             self.assertEqual(collect_new_tft_matches(), [])
@@ -970,11 +1141,11 @@ class TftPollTests(unittest.TestCase):
         }
         after = RankSnapshot("GOLD", "IV", 75, updated_at=300)
         with (
-            patch("bot_app.tracker.load_tft_accounts", return_value={"1": account}),
-            patch("bot_app.tracker.load_tft_tracker_state", return_value={"1": state}),
-            patch("bot_app.tracker.get_client", return_value=client),
-            patch("bot_app.tracker.fetch_tft_rank", return_value=after) as fetch,
-            patch("bot_app.tracker.save_tft_tracker_state"),
+            patch_all("load_tft_accounts", ("tracker_ranks", "tracker_tft"), return_value={"1": account}),
+            patch_all("load_tft_tracker_state", ("tracker_ranks", "tracker_tft"), return_value={"1": state}),
+            patch_all("get_client", ("tracker_league", "tracker_tft"), return_value=client),
+            patch_all("fetch_tft_rank", ("tracker_ranks", "tracker_tft"), return_value=after) as fetch,
+            patch_all("save_tft_tracker_state", ("tracker_ranks", "tracker_tft")),
         ):
             announcements = collect_new_tft_matches()
             self.assertEqual(collect_new_tft_matches(), [])
@@ -997,11 +1168,11 @@ class TftPollTests(unittest.TestCase):
         client.tft_match_ids.return_value = ["NA1_2", "NA1_1"]
         client.tft_match.return_value = match
         with (
-            patch("bot_app.tracker.load_tft_accounts", return_value={"1": account}),
-            patch("bot_app.tracker.load_tft_tracker_state", return_value={"1": state}),
-            patch("bot_app.tracker.get_client", return_value=client),
-            patch("bot_app.tracker.fetch_tft_rank") as fetch_rank,
-            patch("bot_app.tracker.save_tft_tracker_state"),
+            patch_all("load_tft_accounts", ("tracker_ranks", "tracker_tft"), return_value={"1": account}),
+            patch_all("load_tft_tracker_state", ("tracker_ranks", "tracker_tft"), return_value={"1": state}),
+            patch_all("get_client", ("tracker_league", "tracker_tft"), return_value=client),
+            patch_all("fetch_tft_rank", ("tracker_ranks", "tracker_tft")) as fetch_rank,
+            patch_all("save_tft_tracker_state", ("tracker_ranks", "tracker_tft")),
         ):
             collect_new_tft_matches()
         fetch_rank.assert_not_called()
@@ -1014,11 +1185,11 @@ class TftPollTests(unittest.TestCase):
         client.tft_active_game.return_value = game
         client.tft_match.side_effect = RiotAPIError("still live", status_code=404)
         with (
-            patch("bot_app.tracker.load_tft_accounts", return_value={"1": account}),
-            patch("bot_app.tracker.load_tft_live_game_state", return_value={}),
-            patch("bot_app.tracker.get_client", return_value=client),
-            patch("bot_app.tracker.save_tft_live_game_state") as save,
-            patch("bot_app.tracker.format_live_game", return_value=announcement) as formatter,
+            patch_all("load_tft_accounts", ("tracker_ranks", "tracker_tft"), return_value={"1": account}),
+            patch("bot_app.tracker_tft.load_tft_live_game_state", return_value={}),
+            patch_all("get_client", ("tracker_league", "tracker_tft"), return_value=client),
+            patch("bot_app.tracker_tft.save_tft_live_game_state") as save,
+            patch_all("format_live_game", ("tracker_league", "tracker_tft"), return_value=announcement) as formatter,
         ):
             self.assertEqual(collect_new_tft_live_games(), [announcement])
         save.assert_called_once_with({"1": "tft:NA1_123"})

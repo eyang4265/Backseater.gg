@@ -1,11 +1,11 @@
-"""The ``/tftmatchhistory`` command's row formatting and queue filter."""
+"""The ``/tft-match-history`` command's row formatting and queue filter."""
 
 import unittest
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
 
 from bot_app.commands.shared import Target
-from bot_app.commands.tftmatchhistory import TftMatchHistoryCommands, _history_line
+from bot_app.commands.tft_match_history import TftMatchHistoryCommands, _history_line
 
 
 def _match(match_id: str, *, placement: int, queue_id: int = 1100, puuid: str = "me") -> dict:
@@ -62,19 +62,19 @@ class CommandTests(unittest.IsolatedAsyncioTestCase):
         client.tft_match.side_effect = lambda match_id, server: matches[match_id]
         cog = TftMatchHistoryCommands(Mock())
         with patch(
-            "bot_app.commands.tftmatchhistory.tft_target_for",
+            "bot_app.commands.tft_match_history.tft_target_for",
             AsyncMock(return_value=Target("me", "NA1", "Me#NA1")),
         ), patch(
-            "bot_app.commands.tftmatchhistory.get_client", return_value=client
+            "bot_app.commands.tft_match_history.get_client", return_value=client
         ), patch(
-            "bot_app.commands.tftmatchhistory.riot_to_thread",
+            "bot_app.commands.tft_match_history.riot_to_thread",
             lambda fn, *a, **k: _immediate(fn, *a, **k),
         ), patch(
-            "bot_app.commands.tftmatchhistory.set_tft_player_author"
+            "bot_app.commands.tft_match_history.set_tft_player_author"
         ), patch(
-            "bot_app.commands.tftmatchhistory.tft_match_lp_changes", return_value=deltas or {}
+            "bot_app.commands.tft_match_history.tft_match_lp_changes", return_value=deltas or {}
         ):
-            await cog.tftmatchhistory.callback(cog, ctx, None, None, queue)
+            await cog.tft_match_history.callback(cog, ctx, None, None, queue)
         return ctx
 
     async def test_lists_recent_placements_with_score(self) -> None:
@@ -86,7 +86,7 @@ class CommandTests(unittest.IsolatedAsyncioTestCase):
         }
         ctx = await self._run(ids=ids, matches=matches)
         embed = ctx.respond.call_args.kwargs["embed"]
-        self.assertIn("2 top 4 · 1 bottom 4 · Avg placement 3.67", embed.title)
+        self.assertEqual(embed.title, "TFT Match History (2 top 4 · 1 bottom 4 · Avg placement 3.67)")
         self.assertEqual(embed.description.count("\n\n"), 2)
 
     async def test_ranked_placements_get_the_change_for_the_exact_match(self) -> None:

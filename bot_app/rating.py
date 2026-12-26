@@ -93,9 +93,6 @@ the cached corpus, take the population standard deviation of
 """
 
 
-PENALTY_BUCKETS = frozenset({"discipline"})
-
-
 # ---------------------------------------------------------------------------
 # Bucket 1: Combat
 # ---------------------------------------------------------------------------
@@ -201,16 +198,6 @@ DISCIPLINE_METRICS: dict[str, float] = {
     "bounty_given_pm": 0.45,
     "time_dead_pct": 0.30,
     "death_share": 0.25,
-}
-
-
-BUCKET_METRICS: dict[str, dict[str, float]] = {
-    "combat": COMBAT_METRICS,
-    "economy": ECONOMY_METRICS["lane"],
-    "objectives": OBJECTIVE_METRICS,
-    "vision": VISION_METRICS,
-    "utility": UTILITY_METRICS,
-    "discipline": DISCIPLINE_METRICS,
 }
 
 
@@ -330,10 +317,6 @@ class PlayerRating:
     label: str | None = None
     notes: tuple[str, ...] = ()
 
-    def display_buckets(self) -> list[tuple[str, float]]:
-        """Bucket z-scores, in the fixed presentation order."""
-        return self.buckets.items()
-
 
 def grade_for(score: float) -> str:
     """Letter grade for a 0-10 score."""
@@ -387,18 +370,6 @@ def _mirrored_roles(participants: Sequence[Mapping[str, Any]]) -> bool:
     )
 
 
-def participant_at_id(
-    match: Mapping[str, Any], participant_id: int | None
-) -> dict[str, Any] | None:
-    """The participant dict for one ``participantId``, or None."""
-    if participant_id is None:
-        return None
-    for participant in match.get("info", {}).get("participants", []) or []:
-        if participant.get("participantId") == participant_id:
-            return participant
-    return None
-
-
 def _teammate_by_position(
     match: Mapping[str, Any], participant: Mapping[str, Any], position: str
 ) -> dict[str, Any] | None:
@@ -426,19 +397,6 @@ def _multikills(participant: Mapping[str, Any]) -> float:
         + participant.get("quadraKills", 0)
         + participant.get("pentaKills", 0)
     )
-
-
-def _epic_takedowns(participant: Mapping[str, Any]) -> float:
-    """Dragons, Barons, Heralds and void grubs this player got takedown credit for."""
-    challenges = participant.get("challenges") or {}
-    if challenges:
-        return float(
-            challenges.get("dragonTakedowns", 0)
-            + challenges.get("baronTakedowns", 0)
-            + challenges.get("riftHeraldTakedowns", 0)
-            + challenges.get("voidMonsterKill", 0)
-        )
-    return float(participant.get("dragonKills", 0) + participant.get("baronKills", 0))
 
 
 class _Lobby:

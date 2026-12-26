@@ -1,6 +1,8 @@
 """Configuration parsing and validation."""
 
+import tempfile
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 from bot_app.config import ConfigError, get_settings
@@ -37,6 +39,26 @@ class SettingsTests(unittest.TestCase):
         ):
             self.assertEqual(get_settings().discord_token, "environment-token")
 
+    def test_systemd_credentials_sit_between_environment_and_file(self) -> None:
+        """Environment beats a credential, which beats the secrets file."""
+        self.addCleanup(get_settings.cache_clear)
+        with tempfile.TemporaryDirectory() as directory:
+            for name in ("discord_token", "riot_api_key"):
+                (Path(directory) / name).write_text(f"credential-{name}\n")
+            (Path(directory) / "tft_api_key").write_text("\n")
+            get_settings.cache_clear()
+            with (
+                patch("bot_app.config._load_secrets_file",
+                      return_value={**VALID_SETTINGS, "tft_api_key": "file-tft"}),
+                patch.dict("os.environ", {"CREDENTIALS_DIRECTORY": directory,
+                                          "RIOT_API_KEY": "environment-riot"}, clear=True),
+            ):
+                settings = get_settings()
+        self.assertEqual(settings.discord_token, "credential-discord_token")
+        self.assertEqual(settings.riot_api_key, "environment-riot")
+        self.assertEqual(settings.tft_api_key, "file-tft")
+        self.assertEqual(settings.discord_owner_id, 123)
+
     def test_parses_guild_ids_and_positive_runtime_values(self) -> None:
         """Verify that parses guild ids and positive runtime values."""
         settings = self._settings(
@@ -59,28 +81,34 @@ class SettingsTests(unittest.TestCase):
             ("poll_interval_seconds", "0"),
             ("max_retries", "nope"),
             ("announcement_channel_id", "-1"),
+            ("riot_rate_limits", "twenty"),
+            ("riot_rate_limits", "0:1"),
+            ("riot_background_share", "1.5"),
+            ("riot_rate_limit_margin_seconds", "0"),
         ):
             with self.subTest(key=key):
                 with self.assertRaises(ConfigError):
                     self._settings({**VALID_SETTINGS, key: value})
 
-    def test_parses_feature_settings_and_validates_timezone(self) -> None:
-        """Verify that parses feature settings and validates timezone."""
+    def test_riot_limits_default_and_can_be_configured(self) -> None:
+        """Defaults match a personal key; overrides use Riot's header format."""
+        settings = self._settings(VALID_SETTINGS)
+        self.assertEqual(settings.riot_rate_limits, ((20, 1.0), (100, 120.0)))
+        self.assertEqual(settings.riot_background_share, 0.75)
+        settings = self._settings({**VALID_SETTINGS, "riot_rate_limits": "10:1, 50:120"})
+        self.assertEqual(settings.riot_rate_limits, ((10, 1.0), (50, 120.0)))
+
+    def test_parses_feature_settings(self) -> None:
+        """Verify that parses feature settings."""
         settings = self._settings(
             {
                 **VALID_SETTINGS,
-                "timezone": "America/Los_Angeles",
                 "max_tracked_accounts": "30",
                 "match_cache_enabled": "false",
             }
         )
-        self.assertEqual(settings.timezone, "America/Los_Angeles")
         self.assertEqual(settings.max_tracked_accounts, 30)
         self.assertFalse(settings.match_cache_enabled)
-        with self.assertRaises(ConfigError):
-            self._settings({**VALID_SETTINGS, "timezone": "Moon/SeaOfTranquility"})
-        with self.assertRaises(ConfigError):
-            self._settings({**VALID_SETTINGS, "timezone": "/absolute/path"})
 
 
 if __name__ == "__main__":

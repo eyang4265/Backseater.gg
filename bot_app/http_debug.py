@@ -26,7 +26,7 @@ _patched = False
 
 
 def install_rate_limit_debug_logging() -> None:
-    """Log rate-limit response headers whenever any HTTP request returns 429."""
+    """Log the method, response host and allowlisted headers for HTTP 429s."""
     global _patched
     if _patched:
         return
@@ -38,7 +38,7 @@ def install_rate_limit_debug_logging() -> None:
         response = await original_request(self, method, url, **kwargs)
         if response.status == 429:
             headers = {name: response.headers.get(name) for name in _RATE_LIMIT_HEADERS}
-            LOGGER.debug("Rate limited on %s %s: %s", method, url, headers)
+            LOGGER.debug("Rate limited on %s %s: %s", method, response.url.raw_host, headers)
         return response
 
     aiohttp.ClientSession._request = _request

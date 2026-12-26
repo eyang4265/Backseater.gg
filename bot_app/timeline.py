@@ -188,22 +188,6 @@ def opponent_participant_id(
     return None
 
 
-def participant_at_slot(
-    match: dict[str, Any], slot: int | None
-) -> dict[str, Any] | None:
-    """The player in a 1-10 draft slot: 1-5 blue top→support, 6-10 red.
-
-    Riot numbers participants in that order, so the slot is the
-    ``participantId``. None when the match has no such slot.
-    """
-    if slot is None:
-        return None
-    for participant in match.get("info", {}).get("participants", []):
-        if participant.get("participantId") == slot:
-            return participant
-    return None
-
-
 def _cs(participant_frame: dict[str, Any]) -> int:
     """Handle cs."""
     return participant_frame.get("minionsKilled", 0) + participant_frame.get(

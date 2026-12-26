@@ -3,7 +3,21 @@
 import unittest
 from unittest.mock import patch
 
-from bot_app.emoji import item_emoji, rune_emoji, summoner_spell_emoji
+from bot_app import daily_summary as daily
+from bot_app.commands.emoji import build_emoji_legend
+from bot_app.emoji import item_emoji, rune_emoji
+
+
+class EmojiGuideTests(unittest.TestCase):
+    """The public /emoji legend."""
+
+    def test_daily_recap_squares_are_explained_within_discord_limits(self):
+        embed = build_emoji_legend()
+        section = next(field.value for field in embed.fields if field.name == "Daily Recap")
+        self.assertIn(f"{daily.LP_GAIN_MARKER} — Gained LP", section)
+        self.assertIn(f"{daily.LP_LOSS_MARKER} — Lost LP", section)
+        self.assertLessEqual(max(len(field.value) for field in embed.fields), 1024)
+        self.assertLessEqual(len(embed), 6000)
 
 
 class ItemEmojiTests(unittest.TestCase):
@@ -44,17 +58,6 @@ class RuneEmojiTests(unittest.TestCase):
         ):
             for label, emoji_name in aliases.items():
                 self.assertIs(rune_emoji(label), emoji_by_name[emoji_name.lower()])
-
-    def test_summoner_spell_ids_use_the_supplied_asset_names(self) -> None:
-        """Resolve Coachless spell IDs to the filenames used as emoji names."""
-        flash = object()
-        ignite = object()
-        with patch(
-            "bot_app.emoji._emoji_index",
-            return_value={"summonerflash": flash, "summonerdot": ignite},
-        ):
-            self.assertIs(summoner_spell_emoji(4), flash)
-            self.assertIs(summoner_spell_emoji("14"), ignite)
 
 
 if __name__ == "__main__":

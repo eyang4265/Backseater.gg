@@ -4,6 +4,7 @@ These standard-library-only checks are included in normal unittest discovery.
 They read documentation without modifying the user-owned hard-rule sections.
 """
 
+import ast
 import re
 import unittest
 from pathlib import Path
@@ -54,6 +55,23 @@ class AgentDocumentationTests(unittest.TestCase):
                     f"{path.name} exceeds 12 KiB; shorten editable prose or move "
                     "details to docs/implemented-features.md.",
                 )
+
+    def test_shared_code_section_names_real_code(self):
+        """Every function, class, and constant named there must still exist."""
+        section = (ROOT / "AGENTS.md").read_text(encoding="utf-8").split("## Shared code\n")[1].split("\n## ")[0]
+        defined = set()
+        for path in (ROOT / "bot_app").rglob("*.py"):
+            for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+                if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                    defined.add(node.name)
+                elif isinstance(node, ast.Assign):
+                    defined.update(target.id for target in node.targets if isinstance(target, ast.Name))
+        names = {part for text in re.findall(r"`([A-Za-z_./]+)`", section) if not text.endswith(".py")
+                 for part in re.split(r"[./]", text)}
+        names |= {name for name in re.findall(r"\[(\w+)\]\(", section)}
+        modules = {path.stem for path in (ROOT / "bot_app").rglob("*.py")}
+        self.assertGreater(len(names), 20)
+        self.assertEqual(names - defined - modules - {"match_id", "won"}, set())
 
     def test_local_links_and_section_anchors_resolve(self):
         """Validate inline local Markdown links in both root guides and the reference."""

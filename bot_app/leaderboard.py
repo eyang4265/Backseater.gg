@@ -6,7 +6,7 @@ import logging
 from dataclasses import dataclass
 
 from .ranks import RankSnapshot
-from .store import Account, PlayerState
+from .store import Account, PlayerState, main_of_alt
 
 LOGGER = logging.getLogger(__name__)
 
@@ -15,6 +15,7 @@ LOGGER = logging.getLogger(__name__)
 class LeaderboardRow:
     account: Account
     rank: RankSnapshot | None
+    main: Account | None = None  # Set only for an alt.
 
 
 def leaderboard_rows(
@@ -24,7 +25,7 @@ def leaderboard_rows(
     *,
     rank_overrides: dict[str, dict[int, RankSnapshot]] | None = None,
 ) -> list[LeaderboardRow]:
-    """Handle rows."""
+    """Rank every tracked account in its own row; alts name their main."""
     LOGGER.debug(
         "Building leaderboard rows: %s accounts, queue_id=%s", len(accounts), queue_id
     )
@@ -35,6 +36,7 @@ def leaderboard_rows(
             account,
             overrides.get(discord_id, {}).get(queue_id)
             or state.get(discord_id, empty_state).ranks.get(queue_id),
+            main_of_alt(accounts, account),
         )
         for discord_id, account in accounts.items()
     ]

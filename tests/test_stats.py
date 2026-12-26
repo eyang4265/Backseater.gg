@@ -7,7 +7,6 @@ from unittest.mock import AsyncMock, Mock, patch
 
 import discord
 
-from bot_app.commands import register_all
 from bot_app.commands.stats import StatsCommands
 from bot_app.commands.worlds import WorldsCommands
 from bot_app.worlds_views import schedule_tabs
@@ -89,9 +88,9 @@ class StatsCommandTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(ctx.respond.call_args.kwargs["embed"].description, "No Worlds game stats available.")
         self.assertNotIn("view", ctx.respond.call_args.kwargs)
 
-    async def test_stats_is_registered_as_its_own_public_command(self):
+    async def test_stats_registers_with_current_description_and_no_options(self):
         bot = discord.Bot()
-        register_all(bot)
+        bot.add_cog(StatsCommands(bot))
         registered = [c for c in bot.pending_application_commands if c.name == "stats"]
         self.assertEqual(len(registered), 1)
         self.assertEqual(registered[0].options, [])

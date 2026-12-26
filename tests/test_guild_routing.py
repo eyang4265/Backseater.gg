@@ -8,6 +8,8 @@ import discord
 from bot_app.announce import resolve_announcement_channels
 from bot_app.store import Account
 
+from tests.support import patch_all
+
 
 class GuildRoutingTests(unittest.IsolatedAsyncioTestCase):
     async def test_routes_to_guild_containing_highlighted_player(self) -> None:
@@ -22,8 +24,8 @@ class GuildRoutingTests(unittest.IsolatedAsyncioTestCase):
         bot.get_channel.return_value = channel
         with (
             patch("bot_app.announce.load_guild_channels", return_value={"5": 10}),
-            patch(
-                "bot_app.announce.load_accounts",
+            patch_all(
+                "load_accounts", ("announce_formatting", "announce"),
                 return_value={"1": Account("1", "p1", "NA1", "One#NA1")},
             ),
         ):
